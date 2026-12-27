@@ -326,6 +326,8 @@ typedef struct {
     PkChobiRun     r;           /* contexto atual */
     PkChobiRun     par;         /* script paralelo (trocado com 'r' so durante o passo dele) */
     int            par_on;
+    int            par_free;    /* par = Script de um DA_FamAnim_*: anda mesmo sem script principal */
+    int            par_step;    /* dentro do passo do paralelo (r e par trocados) */
     int            tip;         /* ShowRabbitMemo: dica na tela ou -1 */
     /* fala atual (estado do widget + do comando BCS_ChobiCommand_Dialogue) */
     char           goal[512];
@@ -435,6 +437,8 @@ void pk_chobi_choice_remove(PkChobi *c);                     /* RemoveFromParent
 int  pk_chobi_fam_anim_tag(PkChobi *c, const char *tag);
 /* WB_PlayerAnimation criado pelo codigo (GA): Texture2DArray '/Game/...', Loop, MaxFrame, AutoRemove */
 int  pk_chobi_player_anim(PkChobi *c, const char *arr, int loop, int max_frame, int auto_remove);
+/* use_reverse: mao esquerda espelhada (Image_Reverse) */
+enum { PK_HANDS_RIGHT = 0, PK_HANDS_BOTH, PK_HANDS_LEFT /* Only Use Reverse */, PK_HANDS_JOIN /* a direita se junta a esquerda */ };
 int  pk_chobi_player_anim_ex(PkChobi *c, const char *arr, int loop, int max_frame, int auto_remove,
                              int use_reverse, float off_x, float off_y, float rev_x, float rev_y);
 void pk_chobi_player_anim_fade_in(PkChobi *c);

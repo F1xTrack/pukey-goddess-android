@@ -313,11 +313,13 @@ typedef struct PkMainGame {
     float           in_tx, in_ty;
     int             player_glass;               /* copo escolhido pelo jogador (SelectGlassPlayer) ou -1 */
     float           pick_wait;                  /* GetPickDuration */
+    int             pick_second;                /* 2a escolha do Drink.Twice (a mao esquerda ja segura um copo) */
     int             fam_glass;                  /* copo escolhido pela Fam (SelectGlassBartender) ou -1 */
     /* GA_MainGameState_SelectedGlassBoth + GA_MainGameState_Cheer */
     PkDrinkResultUi *drink_res;
     PkDrawCardUi    *draw_card;
     PkSuggestRuleUi *suggest_ui;
+    float          sug_wait;      /* s ate o painel da regra trocada abrir */
     PkBoardUi       *board_ui;
     const PkProgress *prog;
     int             loaded_game_level;

@@ -269,6 +269,47 @@ int main(int argc, char **argv)
         }
         pk_collide_free(col);
         pk_scene_free(&sc);
+    } else if (!strcmp(argv[4], "roam") && argc >= 9) {
+        /* roam <mapa> <tag> <velocidade %> <s de jogo>: anda ao acaso com quadros de 1/60, 1/30 e 0,1 s; nenhum passo pode atravessar
+         * uma parede, nem o jogador cair fora do piso de onde saiu */
+        static PkScene sc;
+        memset(&sc, 0, sizeof(sc));
+        pk_scene_add_level(&sc, &ios, &s, argv[5], PK_SCENE_ALWAYS_LOADED);
+        PkCollide *col = pk_collide_build(&ios, &s, &sc);
+        int ai = pk_scene_find_tag(&sc, argv[6]), bad = 0;
+        if (ai < 0 || !col) { printf("tag %s nao achada\n", argv[6]); return 1; }
+        static const float dts[3] = { 1.0f / 60.0f, 1.0f / 30.0f, 0.1f };
+        for (int k = 0; k < 3; k++) {
+            float loc[3] = { sc.actors[ai].m[12], sc.actors[ai].m[13], sc.actors[ai].m[14] }, rot[3] = { 0, 0, 0 };
+            float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f }, top = 0.0f;
+            int cross = 0, fall = 0;
+            PkPlayer pl;
+            pk_player_init(&pl);
+            pl.control = 1;
+            pl.speed_pct = (float)atof(argv[7]);
+            pk_player_warp(&pl, col, loc, rot);
+            srand(7);
+            float t = 0.0f, left = 0.0f, look = 0.0f, end = (float)atof(argv[8]), mx = 0.0f;
+            while (t < end) {
+                if (left <= 0.0f) { left = 0.3f + (float)(rand() % 30) / 10.0f; look = (float)(rand() % 201 - 100) / 150.0f; mx = (float)(rand() % 3 - 1) * 0.7f; }
+                float o[3] = { pl.pos[0], pl.pos[1], pl.pos[2] };
+                pk_player_update(&pl, col, dts[k], mx, 1.0f, look, 0);
+                float d = sqrtf((pl.pos[0] - o[0]) * (pl.pos[0] - o[0]) + (pl.pos[1] - o[1]) * (pl.pos[1] - o[1]));
+                if (d / dts[k] > top) top = d / dts[k];
+                float n[3] = { pl.pos[0], pl.pos[1], o[2] };
+                if (d > 0.01f && pk_collide_segment(col, o, n)) { if (!cross++) printf("  atravessou: (%.1f %.1f %.1f) -> (%.1f %.1f)\n", o[0], o[1], o[2], n[0], n[1]); }
+                if (!pl.on_floor) fall++;
+                for (int i = 0; i < 3; i++) { if (pl.pos[i] < lo[i]) lo[i] = pl.pos[i]; if (pl.pos[i] > hi[i]) hi[i] = pl.pos[i]; }
+                t += dts[k];
+                left -= dts[k];
+            }
+            printf("%s %s%% dt %.3f: %d paredes atravessadas, %d quadros no ar, area x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f, maior velocidade %.0f cm/s\n",
+                   argv[6], argv[7], dts[k], cross, fall, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], top);
+            bad += cross;
+        }
+        pk_collide_free(col);
+        pk_scene_free(&sc);
+        if (bad) return 2;
     } else if (!strcmp(argv[4], "interact") && argc >= 9) {
         /* interact <mapa> <tag|spawn|@x,y,z,yaw> <spot> win|lose: ativa os pontos, anda ate o ponto mirando na caixa e diz se foca */
         static PkScene sc;

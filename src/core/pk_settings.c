@@ -62,7 +62,8 @@ static const Item k_items[PK_SET_COUNT] = {
     [PK_SET_KEYBOARD]    = { "Row_KeyboardLayout", 0, 0, 4, { "SYS_05BTN_SET_071", "SYS_05BTN_SET_072", "SYS_05BTN_SET_073", "SYS_05BTN_SET_074" }, 0, 0, 0, 1, 0 },
     [PK_SET_SPECIAL_FX]  = { "Row_SpecialScreenEffect", 0, 0, 2, { "SYS_05BTN_SET_038", "SYS_05BTN_SET_037" }, 0, 0, 0, 1, 1 },
     [PK_SET_FOV]         = { "Row_SearchFieldOfView", 0, 1, 0, { NULL }, 70, 110, 5, 1, 1 },
-    [PK_SET_MOVE_SPEED]  = { "Row_SearchMoveSpeed", 0, 1, 0, { NULL }, 50, 130, 10, 1, 1 },
+    /* o original vai ate 130; ate 200 e escolha do port (pedido de jogadores) */
+    [PK_SET_MOVE_SPEED]  = { "Row_SearchMoveSpeed", 0, 1, 0, { NULL }, 50, 200, 10, 1, 1 },
 };
 
 /* ordem da coluna esquerda/direita de cada aba (arvore do WB_Setting) */

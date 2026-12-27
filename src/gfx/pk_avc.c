@@ -92,6 +92,15 @@ static int decode(uint8_t *mem, uint8_t *es, uint32_t size)
     return r < 0 ? r : arr.numOfOutput > 0;
 }
 
+/* No Vita real o decodificador segura ~7 quadros (o Vita3K, nenhum) e o DecodeStop devolve um e perde o resto: todo clipe
+ * sem loop ficava sem os 6 ultimos quadros (logs do aparelho: 81 -> 75, 99 -> 92; a Fam da regra parava no quadro 7 de
+ * 14, issue 3 do GitHub). Por isso o fim do clipe sai empurrado com os primeiros quadros dele mesmo, como no loop, e o
+ * DecodeStop so serve para descartar o que sobrou antes do clipe seguinte. Teste: build/t/fav.sh (decodificador falso). */
+static void drain(uint8_t *mem)
+{
+    for (int i = 0; i < 32 && decode(mem, NULL, 0) > 0; i++) { }
+}
+
 static int worker(SceSize args, void *argp)
 {
     (void)args; (void)argp;
@@ -99,6 +108,8 @@ static int worker(SceSize args, void *argp)
     memset(&m, 0, sizeof(m));
     char path[256];
     int gen = 0, loop = 0, next = 0, in = 0, out = 0, flushed = 1;
+    int raw = 0;       /* imagens que sairam desde o ultimo esvaziamento (in = quadros que entraram) */
+    int extra = 0;     /* quadros repetidos do comeco para empurrar o fim */
     while (!g.quit) {
         int slot = -1, changed = 0;
         lock();
@@ -112,8 +123,9 @@ static int worker(SceSize args, void *argp)
         for (int i = 0; i < PK_AVC_NBUF && slot < 0; i++) if (g.b[i].st == B_FREE) slot = i;
         unlock();
         if (changed) {
-            if (slot >= 0 && out < in) decode(g.b[slot].mem, NULL, 0);   /* o que sobrou do clipe anterior */
-            in = out = next = flushed = 0;
+            if (slot < 0) { gen = 0; sceKernelDelayThread(2000); continue; }   /* sem buffer para esvaziar: tenta ja */
+            if (raw < in) drain(g.b[slot].mem);
+            in = out = next = flushed = raw = extra = 0;
             pk_mp4_free(&m);
             uint64_t t0 = sceKernelGetProcessTimeWide();
             int r = load_clip(path, &m);
@@ -129,21 +141,29 @@ static int worker(SceSize args, void *argp)
         if (!m.n || slot < 0 || (next >= m.n && flushed)) { sceKernelDelayThread(2000); continue; }
         int r, flush = next >= m.n;
         if (flush) {
-            r = out < in ? decode(g.b[slot].mem, NULL, 0) : 0;
-            flushed = 1;
+            if (out >= m.n) {
+                r = 0;
+                flushed = 1;
+            } else {   /* o quadro 0 e IDR: empurra os que faltam */
+                int k = extra++ % m.n;
+                r = decode(g.b[slot].mem, m.es + m.off[k], m.off[k + 1] - m.off[k]);
+                in++;
+                if (extra > 64) { g.log("[AVC] o fim do clipe nao saiu (%d de %d quadros)", out, m.n); flushed = 1; }
+            }
         } else {
             r = decode(g.b[slot].mem, m.es + m.off[next], m.off[next + 1] - m.off[next]);
             in++;
             if (++next >= m.n && loop) next = 0;   /* o quadro 0 e IDR: o decodificador recomeca sozinho */
         }
         if (r < 0) {
-            g.log("[AVC] sceAvcdecDecode%s quadro %d: 0x%08X", flush ? "Stop" : "", next, (unsigned)r);
+            g.log("[AVC] sceAvcdecDecode%s quadro %d: 0x%08X", flush ? " (fim)" : "", next, (unsigned)r);
             lock();
             if (g.gen == gen) { g.err_gen = gen; g.err_file = 0; }
             unlock();
             pk_mp4_free(&m);
             continue;
         }
+        if (r > 0) raw++;
         lock();
         if (r > 0 && g.gen == gen) {
             g.b[slot].idx = (int)(out % (unsigned)m.n);
@@ -152,7 +172,7 @@ static int worker(SceSize args, void *argp)
             g.b[slot].seq = ++g.seq;
             g.b[slot].st = B_READY;
         }
-        if (g.gen == gen && next >= m.n && (flushed || out >= in)) { flushed = 1; g.end_gen = gen; }
+        if (g.gen == gen && next >= m.n && (flushed || out >= m.n)) { flushed = 1; g.end_gen = gen; }
         unlock();
     }
     pk_mp4_free(&m);

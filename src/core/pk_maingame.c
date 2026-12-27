@@ -2398,6 +2398,7 @@ static void st_start(PkMainGame *m, float dt)
         souls_begin_round(m);
         /* Rounds[], FamAlcoholMax (0x144df0df0) e o rotulo usam LevelWinCount + 1 */
         m->round_index = m->level_wins + 1;
+        m->pick_second = 0;
         m->ndeck = 0;                            /* Reset 0x144d272c0 */
         m->finished_1st_cheer = 0;
         m->current_turn = 0;      /* CurrentTurn 0 no 1o tabuleiro; AddCurrentTurn(1) no fim de SuggestChangeRules */
@@ -2914,9 +2915,10 @@ static void st_select_glass_player(PkMainGame *m, float dt)
         break;
     case 2:
         if (m->t < m->pick_wait) break;
-        /* 4812 -> 405: Use Reverse quando Drink.Twice ativo */
+        /* 4812 -> 405: com Drink.Twice e nivel 0 da ability (1a escolha), Use Reverse + Only Use Reverse (796, 1031) = so a
+         * mao esquerda; na 2a escolha outro widget poe a direita, e o 1o continua na tela ate o Cheer */
         pk_chobi_player_anim_ex(m->chobi, "/Game/Bacchus/Art/Character/Player/Media/T2DArray_Player_WaitCheer", 1, 1, 0,
-                                m->tr.twice_player, 0.0f, 0.0f, 0.0f, 0.0f);
+                                m->tr.twice_player ? PK_HANDS_LEFT : m->pick_second ? PK_HANDS_JOIN : PK_HANDS_RIGHT, 0.0f, 0.0f, 0.0f, 0.0f);
         pk_chobi_player_anim_fade_in(m->chobi);   /* UseFadeInAnimation (569) */
         run_script(m, "CS_Battle_Glass_Selected");
         if (m->hud) pk_hud_glass_guide(m->hud, 0);         /* 1469 */
@@ -2929,10 +2931,12 @@ static void st_select_glass_player(PkMainGame *m, float dt)
         /* WaitDelay 0,5 -> 1978 (Drink.Twice.Player) -> 1528 */
         if (m->tr.twice_player) {
             m->tr.twice_player = 0;
+            m->pick_second = 1;
             MG_LOG("[MAIN] Drink.Twice.Player -> SelectGlassPlayer de novo");
             enter(m, PKM_SELECT_GLASS_PLAYER);
             break;
         }
+        m->pick_second = 0;
         enter(m, PKM_SELECT_GLASS_BARTENDER);
         break;
     }
@@ -3833,6 +3837,7 @@ static void st_suggest_rules(PkMainGame *m, float dt)
     case 1:   /* GetFamTrickSuggestUIDelay(0,2) -> WB_MainGame_SuggestFamRule */
         if (m->t < 0.2f) break;
         suggest_ui_open(m);
+        m->sug_wait = 0.0f;
         m->step = 2;
         m->t = 0.0f;
         break;
@@ -3848,6 +3853,7 @@ static void st_suggest_rules(PkMainGame *m, float dt)
         break;
     }
     case 3: {   /* escolha do jogador: Left = Trocar (paga moedas), Right = Aceitar */
+        if (m->sug_wait > 0.0f && (m->sug_wait -= dt) <= 0.0f) suggest_ui_open(m);   /* 5478: painel da regra nova */
         int ev = pk_chobi_choice_poll(m->chobi);
         if (ev & PKC_CHEV_LEFT) {
             int cost = pkt_fam_cost(m);
@@ -3864,8 +3870,11 @@ static void st_suggest_rules(PkMainGame *m, float dt)
             if (m->coins < nc) pk_chobi_choice_disable(m->chobi, 0);
             MG_LOG("[MAIN] SuggestChangeRules: trocou -> regra ID %d (custo %d, moedas %d)",
                    m->fam_skills[m->tr.sug[0]].id, nc, m->coins);
-            suggest_ui_open(m);
+            /* 3848: painel sai; Suggest Rule() (5823) -> script + PlayFamAnim Suggest de novo (2321) -> 0,2 s -> painel novo */
+            suggest_ui_close(m);
+            m->sug_wait = 0.2f;
             pk_chobi_run(m->chobi, "/Game/Bacchus/EventScript/Battle/CS_Battle_FamRule_Suggest");
+            pk_chobi_fam_anim_tag(m->chobi, "Bacchus.Anim.Fam.MainGame.Suggest");
         }
         if (ev & PKC_CHEV_RIGHT_FAST) {
             if (m->hud) pk_hud_coin_end(m->hud);
@@ -3873,6 +3882,7 @@ static void st_suggest_rules(PkMainGame *m, float dt)
         if (ev & PKC_CHEV_RIGHT) {
             pk_chobi_choice_remove(m->chobi);
             suggest_ui_close(m);
+            m->sug_wait = 0.0f;
             m->step = 4;
             m->t = 0.0f;
         }

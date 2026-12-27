@@ -75,6 +75,13 @@ void pk_player_warp(PkPlayer *p, const PkCollide *c, const float loc[3], const f
 void pk_player_update(PkPlayer *p, const PkCollide *c, float dt, float mx, float my, float lx, float ly)
 {
     if (dt > 0.1f) dt = 0.1f;
+    /* passo maximo = o dos 130% do original num quadro de 0,1 s: mais rapido que isso anda em partes, para a colisao nao ver saltos */
+    float hop = PK_PLAYER_WALK * p->speed_pct / 100.0f * dt;
+    if (p->control && hop > 13.7f) {
+        int n = (int)ceilf(hop / 13.7f);
+        for (int i = 0; i < n; i++) pk_player_update(p, c, dt / (float)n, mx, my, lx, ly);
+        return;
+    }
     if (p->control) {
         p->yaw += lx * PK_PLAYER_LOOK_RATE * dt;
         p->pitch += ly * PK_PLAYER_LOOK_RATE * dt;

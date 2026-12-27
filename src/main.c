@@ -4061,7 +4061,7 @@ int main(void) {
                     }
                     if (chobi->choice->pressed >= 0 || g_sw.help.focus >= 0 || g_sw.help.bottle >= 0 || pk_chobi_modal_open(chobi)) s_mo = 0;
                     else if (++s_mo == PILOT_HOLD) {
-                        cdir = g_debug_again ? 4 : g_sw.soul_state ? (chobi->choice->off[1] ? 3 : 4) : s_mn++ == 0 && !g_debug_menu ? 3 : 4;
+                        cdir = g_debug_again ? 4 : !g_tour.on && g_sw.mg && g_sw.mg->state == PKM_SUGGEST_RULES && !g_sw.mg->tr.changes && !chobi->choice->off[0] ? 3 : g_sw.soul_state ? (chobi->choice->off[1] ? 3 : 4) : s_mn++ == 0 && !g_debug_menu ? 3 : 4;
                         pk_logf("[PK] escolha do jogo (diagnostico): %s", cdir == 3 ? "troca" : "aceita");
                     }
                     nx = s_mo == PILOT_HOLD + 20;
@@ -4563,8 +4563,24 @@ int main(void) {
                 }
                 if (g_sw.full_done) pk_logf("[SEARCH] PlayFullscreenMovie terminou");
             }
-            if (fam_movie && !vplaying && vf.tex && !g_sw.fam_done && video_gen == g_sw.fam_gen)
+            if (fam_movie && !vplaying && vf.tex && !g_sw.fam_done && video_gen == g_sw.fam_gen) {
                 g_sw.fam_done = 1;
+                if (!want_loop && vf.frame >= 0) pk_logf("[VIDEO] Fam: fim no quadro %d (clipe de %.2f s)", vf.frame, (double)pk_video_length());
+            }
+            {   /* clipe da Fam parado no meio (so o decodificador proprio informa o quadro): registra e recomeca, ate 5x por sessao */
+                static int s_kf = -1, s_kn, s_kfix;
+                static unsigned s_kg;
+                static uint64_t s_kt;
+                if (!fam_movie || hold || !vplaying || vf.stale || vf.frame < 0 || pk_video_length() < 0.1f || vf.frame != s_kf || s_kg != (unsigned)video_gen) {
+                    s_kf = vf.frame; s_kg = (unsigned)video_gen; s_kn = 0; s_kt = hnow;
+                } else if (++s_kn >= 30 && hnow - s_kt > 1000000 && s_kfix < 5) {
+                    pk_logf("[VIDEO] Fam parada no quadro %d de %s por 1 s: recomecando o clipe (%d)", vf.frame, video_path, ++s_kfix);
+                    s_kf = -1;
+                    pk_video_close();
+                    pk_video_open(video_path, want_loop);
+                    video_t0 = frame;
+                }
+            }
             /* so o AvPlayer: as vezes nao entrega quadro nenhum numa abertura; reabrir resolve (ate 5x) */
             if (video_t0 && !vf.tex && frame - video_t0 > 180 && video_retries < 5) {
                 pk_logf("[VIDEO] sem quadro em %u quadros, reabrindo (%d)", frame - video_t0, ++video_retries);

@@ -254,9 +254,10 @@ static void soft_obj_pkg(const PkZenPackage *z, const PkPropVal *p, char *out, s
  * BCS_FamAnimationData_MediaSource (ret 0 -> out=MediaSource) ou BCS_FamAnimationData_Flipbook
  * (ret 1 -> out=FlipbookFront, out2=FlipbookBack, loop=bLooping?1:2). <0 = erro. */
 static int fam_anim_source(const PkSchema *s, PkIoStore *ios, const char *da, char *out, size_t cap,
-                           char *out2, size_t cap2, uint8_t *loop)
+                           char *out2, size_t cap2, uint8_t *loop, char *script, size_t scap)
 {
     char ip[320];
+    if (script && scap) script[0] = 0;
     out[0] = 0;
     if (out2 && cap2) out2[0] = 0;
     *loop = 0;
@@ -278,6 +279,8 @@ static int fam_anim_source(const PkSchema *s, PkIoStore *ios, const char *da, ch
             if (t < 0 || !pk_uprops_read(s, t, p, p + x->serial_size, v, 32, &cnt, &err)) continue;
             const PkPropVal *f = pk_uprops_find(v, cnt, "FamAnimationData");
             if (!f || f->zero || f->size < 8) continue;
+            const PkPropVal *sp = script ? pk_uprops_find(v, cnt, "Script") : NULL;   /* CBS_ScriptAsset (importado) */
+            if (sp && !sp->zero && pk_prop_i32(sp) && pk_zen_import_package(&z, pk_prop_i32(sp), script, scap) != 0) script[0] = 0;
             int32_t si = rd32(f->data), sz = rd32(f->data + 4);
             const char *sn = si < 0 && (uint32_t)(-si - 1) < z.import_count ? pk_schema_script_name(s, z.imports[-si - 1]) : NULL;
             if (!sn) { rc = -3; break; }
@@ -345,7 +348,7 @@ int pk_media_file_path(const PkSchema *s, PkIoStore *ios, const char *game_path,
 
 static int movie_source(const PkSchema *s, PkIoStore *ios, const char *da, char *out, size_t cap, uint8_t *loop)
 {
-    return fam_anim_source(s, ios, da, out, cap, NULL, 0, loop) == 0 ? 0 : -1;
+    return fam_anim_source(s, ios, da, out, cap, NULL, 0, loop, NULL, 0) == 0 ? 0 : -1;
 }
 
 /* CBS_AssetSource_* (InstancedStruct): Asset {Path SoftObjectPath} -> 1 e '/Game/...'; Tag {Tag GameplayTag} -> 2 e a
@@ -2337,8 +2340,12 @@ static int panim_play_ex(PkChobi *c, const char *arr, int loop, int max_frame, i
     }
     PkChobiPAnim *a = c->panim;
     a->auto_remove = (uint8_t)(auto_remove != 0);
-    a->use_rev = (uint8_t)(use_reverse != 0);
-    if (a->img) { a->img->rt_t[0] = off_x; a->img->rt_t[1] = off_y; }
+    a->use_rev = (uint8_t)use_reverse;
+    if (a->img) {
+        a->img->rt_t[0] = off_x;
+        a->img->rt_t[1] = off_y;
+        a->img->vis = use_reverse == PK_HANDS_LEFT ? 1 : 4;   /* Only Use Reverse: Image.RemoveFromParent (1360) */
+    }
     if (a->rev) {
         a->rev->vis = a->use_rev ? 4 : 1;   /* WB_PlayerAnimation 1253: Use Reverse ? SelfHitTestInvisible : Collapsed */
         a->rev->rt_t[0] = rev_x;
@@ -2347,7 +2354,7 @@ static int panim_play_ex(PkChobi *c, const char *arr, int loop, int max_frame, i
     hand_load(c, &a->h, a->img, arr, loop != 0, max_frame);
     if (a->use_rev && a->rev) {
         a->rev->brush.res = a->h.res;
-        a->rev->brush.res_kind = PKW_RES_TEXTURE;
+        a->rev->brush.res_kind = a->img ? a->img->brush.res_kind : PKW_RES_OTHER;   /* fatia do T2DArray, como a mao direita; como textura comum nao era achada */
         a->rev->brush.draw_as = 3;
     }
     pk_widget_layout(&a->ws, PK_W_LAYOUT_W, PK_W_LAYOUT_H);
@@ -2414,7 +2421,11 @@ static void fam_ctx_set(void *u, int ctx, const char *prop, double v)
 }
 
 /* BCS_AsyncAction_PlayFamAnimation: por tag avalia o FamAnimationChooserTable (contexto: tag, Fam, progresso, jogo);
- * o DataAsset (BCS_FamAnimationDataAsset) da o MediaSource e o Loop. 0 ou <0. */
+ * o DataAsset (BCS_FamAnimationDataAsset) da o MediaSource e o Loop. 0 ou <0.
+ * O Script do DataAsset (as falas depois de beber: CS_FamAnim_Drink_*) corre a parte dos outros scripts, a partir do 1o quadro
+ * (0x144d44a60 -> 0x144d4a680 -> RunScript 0x14448bba0). APROXIMACAO: aqui parte do pedido, ~0,1 s antes. Os comandos com Script
+ * proprio (NoVoice, KeepCamera) usam o deles. */
+static void run_anim_script(PkChobi *c, const char *path);
 static int fam_play(PkChobi *c, const PkChobiCmd *k)
 {
     char da[160];
@@ -2437,11 +2448,13 @@ static int fam_play(PkChobi *c, const PkChobiCmd *k)
     }
     char src[160], src2[160];
     uint8_t loop = 0;
-    int kind = fam_anim_source(c->s, c->ios, da, src, sizeof(src), src2, sizeof(src2), &loop);
+    char script[160];
+    int kind = fam_anim_source(c->s, c->ios, da, src, sizeof(src), src2, sizeof(src2), &loop, script, sizeof(script));
     if (kind < 0) { CH_LOG("[CHOBI] PlayFamAnim: %s sem video/flipbook", da); return -2; }
     const char *sh = strrchr(da, '/');
     CH_LOG("[CHOBI] PlayFamAnim %s -> %s (%s, loop %d)%s", k->b[1] ? k->path : "", sh ? sh + 1 : da,
            kind == 1 ? "flipbook" : "video", loop, k->b[0] ? " espera" : "");
+    if (script[0] && !strstr(k->cls, "NoVoice") && !strstr(k->cls, "KeepCamera")) run_anim_script(c, script);
     if (k->f[1] > 0.0f && kind != 1 && c->world.ctx_set) c->world.ctx_set(c->world.user, 3, "HoldFirstFrame", (double)k->f[1]);
     if (kind == 1) {
         if (!c->world.fam_flipbook) { CH_LOG("[UNIMPLEMENTED] ChobiScript: PlayFamAnim Flipbook sem mundo"); return -3; }
@@ -2571,9 +2584,12 @@ void pk_chobi_free(PkChobi *c)
 
 #define SC(c, i) ((c)->scs[(i)])
 
+static void abort_main(PkChobi *c);
+
 int pk_chobi_run(PkChobi *c, const char *game_path)
 {
-    pk_chobi_abort(c);
+    if (c->par_free) abort_main(c);   /* o script da animacao da Fam segue */
+    else pk_chobi_abort(c);
     c->loaded = 0;
     if (!c->scs[0]) c->scs[0] = (PkChobiScript *)calloc(1, sizeof(PkChobiScript));
     if (!c->scs[0]) return -1;
@@ -2619,7 +2635,7 @@ void pk_chobi_say_end(PkChobi *c)
     dialogue_set(c, "");
 }
 
-void pk_chobi_abort(PkChobi *c)
+static void abort_main(PkChobi *c)
 {
     if (c->running) CH_LOG("[CHOBI] %s interrompido", c->name);
     c->running = c->skipping = c->no_skip = c->cfm_skip = 0;
@@ -2627,11 +2643,21 @@ void pk_chobi_abort(PkChobi *c)
     cfm_destroy(c);
     c->r.sp = 0;
     c->r.cur = -1;
-    c->par_on = c->par.sp = 0;
-    c->par.cur = -1;
     c->waiting_next = 0;
     list_destroy(c);
     tips_destroy(c);
+}
+
+static void par_clear(PkChobi *c)
+{
+    c->par_on = c->par_free = c->par.sp = 0;
+    c->par.cur = -1;
+}
+
+void pk_chobi_abort(PkChobi *c)
+{
+    abort_main(c);
+    par_clear(c);
 }
 
 static uint32_t rnd(PkChobi *c)
@@ -2690,11 +2716,21 @@ static void run_swap(PkChobi *c)
 /* Script do PlayFamAnimNoVoice (0x144d6ba00 -> RunScript no executor): roda junto com o principal */
 static void run_parallel(PkChobi *c, const char *path)
 {
+    c->par_free = 0;
     c->par.sp = 0;
     c->par.cur = -1;
     run_swap(c);
     c->par_on = run_sub(c, path) == 0;
     run_swap(c);
+}
+
+/* Script do DataAsset da animacao: independe do script principal (anda sem ele e nao e cortado pelo proximo) */
+static void run_anim_script(PkChobi *c, const char *path)
+{
+    if (c->par_step) { CH_LOG("[UNIMPLEMENTED] ChobiScript: %s pedido de dentro de outro script paralelo", path); return; }
+    if (c->par_on && !c->par_free) CH_LOG("[CHOBI] script paralelo trocado por %s", path);
+    run_parallel(c, path);
+    c->par_free = c->par_on;
 }
 
 /* Op (enum das condicoes, switch de 0x144d90cd0): 0 ==, 1 !=, 2 <, 3 <=, 4 >, 5 >= (valor atual OP Value) */
@@ -2745,7 +2781,8 @@ static int cond_eval(PkChobi *c, const PkChobiCmd *k)
     } else if (!strcmp(n, "BCS_ChobiCondition_FamTableLevel")) {
         r = cond_cmp(k->col[0], ctx_int(c, 3, "FamTableLevel", 0), (int)k->f[0]);
     } else if (!strcmp(n, "BCS_ChobiCondition_CurrentTurn")) {
-        r = cond_cmp(k->col[0], ctx_int(c, 3, "CurrentTurn", 0), (int)k->f[0]);
+        /* 0x144d90f00: compara CurrentTurn + 1 (1o turno = 1). Sem o +1, "A primeira dose" saia no 2o turno */
+        r = cond_cmp(k->col[0], ctx_int(c, 3, "CurrentTurn", 0) + 1, (int)k->f[0]);
     } else if (!strcmp(n, "BCS_ChobiCondition_RemainLife")) {
         r = cond_cmp(k->col[0], ctx_int(c, 3, "RemainLife", 0), (int)k->f[0]);
     } else if (!strcmp(n, "BCS_ChobiCondition_FamOverkill")) {
@@ -2909,6 +2946,15 @@ static int start(PkChobi *c, int si, int i)
         return 1;
     case PKC_WAIT_NEXT: return 0;
     case PKC_DIALOGUE: {
+        if (c->par_step && c->par_free) {   /* uma fala so na tela: a do script principal fica */
+            if (c->par.cur >= 0 && SC(c, c->par.cur_sc)->cmd[c->par.cur].kind == PKC_DIALOGUE) {   /* trocados: par = principal */
+                CH_LOG("[CHOBI] fala da animacao %s dispensada: outra fala em curso", k->key);
+                return 1;
+            }
+        } else if (c->par_free && c->par.cur >= 0 && SC(c, c->par.cur_sc)->cmd[c->par.cur].kind == PKC_DIALOGUE) {
+            voice_stop(c, c->voice);
+            par_clear(c);
+        }
         if (c->said) { voice_stop(c, c->said_voice); c->said = 0; }   /* 0x144de3530: a fala nova toma o lugar */
         const char *key = k->col[0] ? soul_text(c, k->col[0]) : k->key;
         if (!key[0]) {   /* 0x144d7b470: Choice/AcceptDialogue sem texto termina sem mexer na fala */
@@ -3390,7 +3436,7 @@ static int run_step(PkChobi *c, float dt, int next)
 {
     if (c->r.cur >= 0 && c->skipping && !skip_stops(&SC(c, c->r.cur_sc)->cmd[c->r.cur])) { pk_chobi_stop_voice(c); c->waiting_next = 0; c->r.cur = -1; }
     if (c->r.cur >= 0 && tick_cmd(c, c->r.cur_sc, c->r.cur, dt, next)) c->r.cur = -1;
-    for (int guard = 0; c->running && c->r.cur < 0 && guard < 256; guard++) {
+    for (int guard = 0; (c->running || c->par_step) && c->r.cur < 0 && guard < 256; guard++) {
         if (c->r.sp == 0) return 1;
         int si = c->r.stack[c->r.sp - 1].sc;
         const PkChobiCmd *l = &SC(c, si)->cmd[c->r.stack[c->r.sp - 1].list];
@@ -3430,12 +3476,15 @@ int pk_chobi_update(PkChobi *c, float dt, int next)
     }
     bgm_tick(c, dt);
     dialogue_tick(c, dt);
+    if (c->par_on && (c->running || c->par_free)) {
+        run_swap(c);
+        c->par_step = 1;
+        int end = run_step(c, dt, 0);
+        c->par_step = 0;
+        run_swap(c);
+        if (end) par_clear(c);
+    }
     if (c->running) {
-        if (c->par_on) {
-            run_swap(c);
-            if (run_step(c, dt, 0)) c->par_on = 0;
-            run_swap(c);
-        }
         if (run_step(c, dt, next)) {
             CH_LOG("[CHOBI] %s terminou", c->name);
             c->running = 0;
@@ -3470,6 +3519,12 @@ void pk_chobi_player_anim_fade_in(PkChobi *c)
 {
     PkChobiPAnim *a = c->panim;
     if (!a || a->fade_on || pk_widget_anim_load(&a->ws, "FadeIn", &a->fade) != 0) return;
+    if (a->use_rev == PK_HANDS_JOIN && a->img) {   /* a esquerda ja esta na tela (outro widget no original): so a direita entra */
+        for (int i = 0; i < a->fade.nch; i++) {
+            if (a->fade.ch[i].node == a->rev) a->fade.ch[i--] = a->fade.ch[--a->fade.nch];
+            else a->fade.ch[i].node = a->img;
+        }
+    }
     a->fade_on = 1;
     a->fade_t = 0.0f;
     pk_widget_anim_apply(&a->fade, 0.0f);
