@@ -14,10 +14,12 @@
 #include "pk_confirm.h"
 #include "pk_widget.h"
 
+/* PK_SET_CURSOR (cursor do controle, pk_cursor.h) nao existe no original: usa o lugar do KeyboardLayout, que so vale no PC.
+ * Desligado por padrao, escolha do usuario */
 enum {   /* EBCS_SettingItem */
     PK_SET_QUALITY = 0, PK_SET_WINDOW_MODE, PK_SET_RESOLUTION, PK_SET_FRAME_RATE, PK_SET_TEXT_SPEED,
     PK_SET_VOL_MASTER, PK_SET_VOL_BGM, PK_SET_VOL_SE, PK_SET_VOL_VOICE, PK_SET_LANGUAGE, PK_SET_LOOK_SENS,
-    PK_SET_LOOK_INVERT, PK_SET_KEYBOARD, PK_SET_SPECIAL_FX, PK_SET_FOV, PK_SET_MOVE_SPEED, PK_SET_COUNT
+    PK_SET_LOOK_INVERT, PK_SET_CURSOR, PK_SET_SPECIAL_FX, PK_SET_FOV, PK_SET_MOVE_SPEED, PK_SET_COUNT
 };
 
 #define PK_LANG_COUNT 15

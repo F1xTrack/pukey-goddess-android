@@ -69,6 +69,49 @@ int main(int argc, char **argv)
             free(o);
         }
     }
+    if (argc > 1) {   /* sons da contagem guardados na memoria: iguais aos decodificados na hora */
+        size_t bytes = 0;
+        for (int k = 0; k < 18; k++) {
+            char q[160];
+            snprintf(q, sizeof(q), "PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Audio/SE/Baccuhs_Number%s_%d.uasset", k < 9 ? "Up" : "Down", k % 9 + 1);
+            PkPcm m;
+            PkUeba a, c;
+            if (pk_ueba_decode_all(&ios, q, &m) || pk_ueba_open(&a, &ios, q)) { printf("[MEM] nao abriu %s\n", q); bad++; continue; }
+            pk_ueba_open_pcm(&c, &m);
+            float x[1024], y[1024], err = 0.0f;
+            int n, t = 0;
+            while ((n = pk_ueba_read(&a, x, 512)) > 0) {
+                if (pk_ueba_read(&c, y, 512) != n) { bad++; break; }
+                for (int i = 0; i < n * a.channels; i++) { float d = fabsf(x[i] - y[i]); if (d > err) err = d; }
+                t += n;
+            }
+            if (pk_ueba_read(&c, y, 512) != 0 || err > 1.0f / 32767.0f || t != (int)a.total_samples || pk_ueba_prefetch(&c) != 0) { printf("[MEM] %s: erro %.6f\n", q, (double)err); bad++; }
+            bytes += (size_t)m.samples * (size_t)m.channels * 2;
+            pk_ueba_close(&a);
+            pk_ueba_close(&c);
+            free(m.data);
+        }
+        printf("[MEM] 18 sons, %u KB\n", (unsigned)(bytes >> 10));
+    }
+    {   /* limitador: calado abaixo do maximo, sem passar dele nem dar degrau acima */
+        static float s[2048];
+        float g = 1.0f, top = 0.0f, step = 0.0f, last = 0.0f;
+        int touched = 0;
+        for (int k = 0; k < 60; k++) {
+            float amp = k < 10 ? 0.9f : k < 20 ? 1.6f : 0.5f;
+            for (int i = 0; i < 1024; i++) s[2 * i] = s[2 * i + 1] = amp * sinf((float)(k * 1024 + i) * 0.03f);
+            pk_limiter_run(&g, s, 1024);
+            for (int i = 0; i < 1024; i++) {
+                float w = amp * sinf((float)(k * 1024 + i) * 0.03f);
+                if (k < 10 && s[2 * i] != w) touched++;
+                if (k > 10 && fabsf(s[2 * i]) > top) top = fabsf(s[2 * i]);
+                if (i && fabsf(s[2 * i] - last) > step) step = fabsf(s[2 * i] - last);
+                last = s[2 * i];
+            }
+        }
+        printf("[LIM] mexeu abaixo do maximo %d, topo %.4f, maior degrau %.4f, ganho final %.3f\n", touched, (double)top, (double)step, (double)g);
+        if (touched || top > 1.0001f || step > 0.06f || g != 1.0f) bad++;
+    }
     printf("%d falha(s)\n", bad);
     return bad != 0;
 }

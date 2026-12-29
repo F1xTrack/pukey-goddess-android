@@ -2207,6 +2207,8 @@ static int trick_open_run(PkMainGame *m, const PkSkillItem *it)
     u->run_img = pk_widget_find(&u->run_ws, "Image");
     u->run_dlg = pk_widget_find(&u->run_ws, "MovieDialogue");
     u->run_skip = pk_widget_find(&u->run_ws, "SkipButton");
+    u->run_focus = 0;
+    if (u->run_skip && pkt_cancel_is_open(m)) u->run_skip->pad[2] = 430.0f;   /* SkipRightPaddingBesideBack (ctor 0x144d0f970; 0x144e7e1c0) */
     if (u->run_img) {
         u->run_img->brush.res = CHROMA_MAT;
         u->run_img->brush.res_kind = PKW_RES_OTHER;
@@ -2253,10 +2255,21 @@ static void trick_tick_run(PkMainGame *m, float dt)
     u->run_elapsed += dt;
     if (m->tf.video_s >= 1.0f && u->run_spd[1] == 1.0f) u->run_spd[1] = 3.0f / floorf(m->tf.video_s);   /* script 1562: 3 / GetSeconds(duracao) */
     if (!u->run_closing) {
-        int skip = m->in_cancel || (m->in_tap && node_hit(u->run_skip, m->in_tx, m->in_ty));
+        /* BCS_SkipButton (0x144e5a3e0): direcao poe o foco, X com foco aciona; o X sem foco so destaca o Pular. O = Voltar (trick_cancelled) */
+        int skip = m->in_tap && node_hit(u->run_skip, m->in_tx, m->in_ty), foc = u->run_focus;
+        if (m->in_dir) foc = m->in_dir == 4 && pkt_cancel_is_open(m) ? 2 : 1;
+        else if (m->in_confirm && !m->in_tap) { if (foc == 1) skip = 1; else if (!foc) foc = 1; }
+        if (foc != u->run_focus) {
+            u->run_focus = foc;
+            if (u->run_skip) u->run_skip->hovered = foc == 1;
+            pkt_cancel_focus(m, foc == 2);
+            dirty = 1;
+        }
         int vdone = u->run_has_video ? (m->host.skill_video_done && m->host.skill_video_done(m->host.user))
                                      : (u->run_elapsed >= 3.0f && (!m->chobi || !m->chobi->running));
         if (skip || vdone) {
+            if (skip) MG_LOG("[MAIN] video da carta: Pular em %.2f s", (double)u->run_elapsed);
+            pkt_cancel_close(m);
             trick_run_begin_finish(m, u);
             dirty = 1;
         }
@@ -2634,6 +2647,39 @@ static void trick_tax_hide(PkMainGame *m, float t)
     m->tax_coin_t = t;
 }
 
+/* Voltar (CancelByTrickCancel 0x144d1cf90 -> 0x144df96c0): em toda carta, da escolha do copo ate o fim do video. Para o video e o script e desfaz
+ * o que a carta ja fez; os efeitos no copo so vem depois do video. 1 = cancelou (a mao reabre) */
+static int trick_cancelled(PkMainGame *m, float dt)
+{
+    if (!pkt_cancel_is_open(m)) return 0;
+    if (!pkt_cancel_tick(m, dt) && !(m->step == 4 && m->in_confirm && !m->in_tap && m->trick && m->trick->run_focus == 2)) return 0;
+    pkt_cancel_close(m);
+    if (m->step == 4 && m->chobi && m->chobi->running) pk_chobi_abort(m->chobi);
+    trick_close_run(m);
+    m->gs->waiting = 0;
+    m->gs->picked = -1;
+    for (int i = 0; i < m->gs->n; i++) m->gs->g[i].locked = m->gs->g[i].focused = 0;
+    int old = m->coins;
+    PkTrickFx *fx = m->tr.fx;
+    m->coins = m->snap_coins;
+    m->first_trick_id = m->snap_first;
+    m->turn_tricks = m->snap_turn;
+    m->nhand = m->snap_nhand;
+    memcpy(m->hand, m->snap_hand, sizeof(m->hand));
+    m->tr = m->snap_tr;
+    m->tr.fx = fx;
+    m->player_alcohol = m->snap_alcohol;
+    pkmg_refresh_limits(m);
+    m->pending_reaction[0] = 0;
+    m->force_select_glass = 0;
+    if (m->coins != old && m->hud) pk_hud_coin_changed(m->hud, old, m->coins);
+    MG_LOG("[MAIN] truque cancelado (passo %d): carta volta para a mao, moedas %d", m->step, m->coins);
+    pktf_in(&m->tf);
+    trick_setup_ui(m);
+    if (m->coins != old) trick_tax_hide(m, 2.0f);
+    return 1;
+}
+
 /* GA_MainGameState_SelectTrickCard (assets_test/ga): OnSelected -> PlayCardUseAnim -> HideHandCards, moldura, carta sai
  * da mao, taxa, NotifyTrickUsed, ActiveSkills -> [copo + WB_Common_TrickCancelButton] -> video -> Skill.Movie.End ->
  * [efeito no copo] -> PlayPendingTrickReaction (30 s) -> Restart V2 */
@@ -2714,6 +2760,7 @@ static void st_select_trick(PkMainGame *m, float dt)
         m->snap_nhand = m->nhand;
         memcpy(m->snap_hand, m->hand, sizeof(m->hand));
         m->snap_tr = m->tr;
+        m->snap_alcohol = m->player_alcohol;
         memmove(&m->hand[m->sel_hand], &m->hand[m->sel_hand + 1],
                 sizeof(m->hand[0]) * (size_t)(m->nhand - m->sel_hand - 1));   /* RemoveCurrentSkillItem (5016) */
         m->nhand--;
@@ -2730,10 +2777,11 @@ static void st_select_trick(PkMainGame *m, float dt)
         snprintf(m->pending_reaction, sizeof(m->pending_reaction), "%s", it->active.reaction);
         m->force_select_glass = it->active.force_select_glass;
         MG_LOG("[MAIN] NotifyTrickUsed: carta %d (rank %d, ForceSelectGlass %d)", it->id, rank, m->force_select_glass);
+        if (it->active.video[0] || it->active.script[0]) pkt_cancel_open(m);
         if (pkt_activate(m, m->sel_skill_idx, rank, 0)) {
             if (pkt_glass_begin(m) > 0) {
                 run_script(m, "CS_Battle_Trick_Select_End");
-                pkt_cancel_open(m);
+                if (!pkt_cancel_is_open(m)) pkt_cancel_open(m);
                 pktf_in(&m->tf);   /* "GlassSelect" */
                 m->step = 3;
                 m->t = 0.0f;
@@ -2746,34 +2794,15 @@ static void st_select_trick(PkMainGame *m, float dt)
         break;
     }
     case 3:   /* GA_SkillEffect_SelectGlass_*: escolha do copo ou Cancelar */
-        if (pkt_cancel_tick(m, dt)) {
-            pkt_cancel_close(m);
-            m->gs->waiting = 0;
-            for (int i = 0; i < m->gs->n; i++) m->gs->g[i].locked = m->gs->g[i].focused = 0;
-            int old = m->coins;
-            PkTrickFx *fx = m->tr.fx;
-            m->coins = m->snap_coins;
-            m->first_trick_id = m->snap_first;
-            m->turn_tricks = m->snap_turn;
-            m->nhand = m->snap_nhand;
-            memcpy(m->hand, m->snap_hand, sizeof(m->hand));
-            m->tr = m->snap_tr;
-            m->tr.fx = fx;
-            m->pending_reaction[0] = 0;
-            m->force_select_glass = 0;
-            if (m->coins != old && m->hud) pk_hud_coin_changed(m->hud, old, m->coins);
-            MG_LOG("[MAIN] truque cancelado: carta volta para a mao, moedas %d", m->coins);
-            trick_setup_ui(m);
-            if (m->coins != old) trick_tax_hide(m, 2.0f);
-            break;
-        }
+        if (trick_cancelled(m, dt)) break;
         if (m->gs->waiting || m->gs->picked < 0) break;
-        pkt_cancel_close(m);
+        if (!m->skills[m->sel_skill_idx].active.video[0] && !m->skills[m->sel_skill_idx].active.script[0]) pkt_cancel_close(m);
         m->tr.sel_glass = m->gs->picked;
         MG_LOG("[MAIN] carta %d no copo %d", m->skills[m->sel_skill_idx].id, m->tr.sel_glass);
         trick_movie(m);
         break;
     case 4:   /* WB_MainGame_RunSkill rodando ate OnEnd (5709 -> 847) */
+        if (trick_cancelled(m, dt)) break;
         trick_tick_run(m, dt);
         if (m->trick && !m->trick->run_closing && pktf_black(&m->tf) &&
             (m->tf.first || m->trick->run_elapsed >= (m->tf.card ? PK_TF_CARD_HOLD : PK_TF_HOLD))) pktf_in(&m->tf);
@@ -2793,9 +2822,11 @@ static void st_select_trick(PkMainGame *m, float dt)
         }
         break;
     case 8:   /* esperando o preto do MovieStart */
+        if (trick_cancelled(m, dt)) break;
         trick_movie(m);
         break;
     case 5:   /* Event Skill.Movie.End: efeitos com bActivateAfterSkillMovie */
+        pkt_cancel_close(m);
         pkt_activate(m, m->sel_skill_idx, m->tr.use_rank, 1);
         m->step = 6;
         m->t = 0.0f;

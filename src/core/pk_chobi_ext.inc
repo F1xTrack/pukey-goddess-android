@@ -183,10 +183,21 @@ static void fam_cutin(PkChobi *c, PkOverlay *o, int play)
         "DOUBLE/PF_FAM_TRICK_TYPE-BOTTLE-RULE", "DOUBLE/PF_FAM_TRICK_TYPE-BOTTLE-CARD", "DOUBLE/PF_FAM_TRICK_TYPE-RULE-RULE",
         "DOUBLE/PF_FAM_TRICK_TYPE-RULE-CARD", "DOUBLE/PF_FAM_TRICK_TYPE-CARD-CARD" };
     int cat = ctx_int(c, 3, "FamTrickCutIn", 0);
-    if (!play) return;   /* PreloadFamTrickCutIn: a categoria ainda pode mudar; cada imagem e lida quando aparece (11 em 1,75 s) */
+    if (!play && (cat < 1 || cat > 9)) return;
     if (cat < 1 || cat > 9) { CH_LOG("[CHOBI] PlayFamTrickCutIn: categoria %d sem imagem", cat); return; }
     char p[192];
     snprintf(p, sizeof(p), "/Game/Bacchus/Art/Character/Fam/Animation/T_FAM_TRICK/%s%s", cat < 4 ? "PF_FAM_TRICK_" : "", k_pf[cat]);
+    /* As 11 imagens (1,75 s) sao lidas em segundo plano desde o Preload, que roda na sugestao da regra (de novo a cada troca). Lidas
+     * na hora de aparecer, paravam o jogo por 100 a 160 ms cada no Vita, e uma vez por 3,3 s. */
+    PkFlipbook fb = { 0 };
+    if (pk_flipbook_load(c->s, c->ios, p, &fb) == 0)
+        for (int i = 0; i < fb.nspr; i++) {
+            int seen = 0;
+            for (int j = 0; j < i; j++) seen |= !strcmp(fb.spr[j].tex, fb.spr[i].tex);
+            if (!seen) pk_pf_texture(fb.spr[i].tex);
+        }
+    pk_flipbook_free(&fb);
+    if (!play) { CH_LOG("[CHOBI] PreloadFamTrickCutIn: %s", p); return; }
     CH_LOG("[CHOBI] PlayFamTrickCutIn: %s", p);
     if (pk_overlay_flipbook(o, p, 0, 1.0f, 0.0f, 0.0f, 100.0f) == 0) o->autoclose = 1;
 }

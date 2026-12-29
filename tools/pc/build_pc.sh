@@ -32,7 +32,7 @@ obj g++ "-Isrc/ooz" src/ooz/pk_oodle.cpp
 CORE="pk_file pk_iostore pk_prefetch pk_zen pk_pak pk_text pk_binka pk_ueba pk_uprops pk_smesh pk_material pk_scene pk_collide pk_player
       pk_bpclass pk_font pk_glyph pk_linebreak pk_uifonts pk_widget pk_progress pk_difficulty pk_confirm pk_settings pk_chobi pk_chooser pk_glass pk_hud pk_save
       pk_light pk_maingame pk_trick pk_trickui pk_dxt pk_gamemenu pk_tricklist pk_interact pk_soul pk_searchui pk_rabbit pk_tipslist pk_camfx pk_lookdata pk_mp4 pk_tour pk_proof pk_shot
-      pk_comickey pk_resume pk_growth pk_run pk_mgext pk_board pk_overlay pk_scenefx pk_check pk_credits pk_cardburn pk_puke pk_liquid pk_fx pk_help pk_soulrow pk_trickfade pk_voicefx pk_uimask pk_vis pk_lz4 pk_texlz pk_install pk_bmfont pk_trophy pk_fammouth pk_notice"
+      pk_comickey pk_resume pk_growth pk_run pk_mgext pk_board pk_overlay pk_scenefx pk_check pk_credits pk_cardburn pk_puke pk_liquid pk_fx pk_help pk_soulrow pk_cursor pk_trickfade pk_voicefx pk_uimask pk_vis pk_lz4 pk_texlz pk_install pk_bmfont pk_trophy pk_fammouth pk_notice"
 for f in $CORE; do obj gcc "-std=c11" src/core/$f.c; done
 # interface do jogo sobre um GL por software (ui_test com PK_GLR)
 for f in src/gfx/pk_ui.c src/gfx/pk_uiw.c src/gfx/pk_texture.c src/gfx/pk_trophyui.c tools/pc/glsoft.c; do obj gcc "-std=gnu11 -Itools/pc/glstub -Itools/pc" $f; done
@@ -44,7 +44,7 @@ windres tools/pc/utf8.rc -O coff -o build_pc/utf8_res.o || exit 1
 exe() {   # nome "objetos" [flags no lugar de -Wextra]
     local n=$1 l="" f
     for f in $2; do l="$l build_pc/$f.o"; done
-    echo "gcc ${3:-$W} -std=c11 -Iinclude tools/pc/$n.c$l build_pc/utf8_res.o -lstdc++ -lm -o build_pc/$n.exe && echo '[OK] $n'" >> "$jobs_file"
+    echo "gcc ${3:-$W} -std=c11 -Iinclude tools/pc/$n.c$l build_pc/utf8_res.o -lstdc++ -lm -l:libz.a -o build_pc/$n.exe && echo '[OK] $n'" >> "$jobs_file"
 }
 OOZ="kraken_port pk_oodle"
 IOS="pk_file pk_iostore pk_prefetch pk_zen $OOZ"
@@ -56,6 +56,7 @@ exe text_test "$IOS pk_text"
 exe tex_convert "$IOS" "-O2 -Wall"
 exe binka_test "pk_binka"
 exe ueba_test "$IOS pk_binka pk_ueba"
+
 exe audio_test "$IOS pk_binka pk_ueba pk_voicefx"
 exe umap_test "$PROPS pk_bpclass pk_material pk_scene pk_collide pk_player pk_interact pk_rabbit pk_widget pk_linebreak pk_text pk_font pk_pak"
 exe glyph_test "$IOS pk_font pk_glyph pk_pak"
@@ -63,9 +64,10 @@ exe lb_test "$IOS pk_linebreak pk_font pk_pak"
 exe wload_test "$PROPS pk_bpclass pk_widget pk_linebreak pk_text pk_font pk_pak"
 exe font_test "$IOS pk_font pk_pak pk_text"
 UI="$PROPS pk_hud pk_save pk_maingame pk_trick pk_trickui pk_glass pk_scene pk_material pk_widget pk_linebreak pk_uifonts pk_glyph pk_progress pk_difficulty pk_confirm pk_settings
-    pk_chobi pk_chooser pk_bpclass pk_font pk_pak pk_text pk_gamemenu pk_tricklist pk_soul pk_searchui pk_rabbit pk_tipslist pk_camfx pk_comickey pk_resume pk_growth pk_run pk_mgext pk_board pk_overlay pk_scenefx pk_check pk_credits pk_cardburn pk_puke pk_liquid pk_fx pk_help pk_soulrow pk_trickfade pk_voicefx pk_trophy"
+    pk_chobi pk_chooser pk_bpclass pk_font pk_pak pk_text pk_gamemenu pk_tricklist pk_soul pk_searchui pk_rabbit pk_tipslist pk_camfx pk_comickey pk_resume pk_growth pk_run pk_mgext pk_board pk_overlay pk_scenefx pk_check pk_credits pk_cardburn pk_puke pk_liquid pk_fx pk_help pk_soulrow pk_cursor pk_trickfade pk_voicefx pk_trophy"
 exe trophy_test "$UI"
 exe mouth_test "$UI pk_fammouth pk_notice"
+exe cursor_test "$UI"
 exe ui_test "$UI pk_trophyui pk_ui pk_uiw pk_uimask pk_texture glsoft pk_light pk_dxt pk_lz4 pk_texlz" "$W -Itools/pc/glstub"
 exe save_test "pk_save pk_file"
 exe tour_test "pk_tour pk_proof pk_shot"

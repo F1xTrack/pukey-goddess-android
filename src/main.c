@@ -68,6 +68,7 @@
 #include "pk_saver.h"
 #include "pk_fammouth.h"
 #include "pk_notice.h"
+#include "pk_cursor.h"
 #include "pk_help.h"
 #include "pk_hud.h"
 #include "pk_interact.h"
@@ -1100,24 +1101,30 @@ static void sw_camera_offset(void *u, const float *loc, const float *rot, float 
             (double)w->off_to[2], (double)w->off_to[3], (double)w->off_to[4], (double)w->off_to[5], (double)dur);
 }
 
-/* tamanho original de um MP4 do .pak (a MediaTexture tem o tamanho do video; o convertido e 960x540) pelo tkhd */
-static int pak_mp4_size(const char *pak_path, const char *game_path, float *w, float *h)
+static PkPak *game_pak(const char *path)
 {
     static PkPak s_pak;
     static int s_open = -1;
-    if (s_open < 0) s_open = pk_pak_open(&s_pak, pak_path) == 0;
-    if (!s_open) return -1;
+    if (s_open < 0) s_open = pk_pak_open(&s_pak, path) == 0;
+    return s_open ? &s_pak : NULL;
+}
+
+/* tamanho original de um MP4 do .pak (a MediaTexture tem o tamanho do video; o convertido e 960x540) pelo tkhd */
+static int pak_mp4_size(const char *pak_path, const char *game_path, float *w, float *h)
+{
+    PkPak *pak = game_pak(pak_path);
+    if (!pak) return -1;
     char ip[320];
     pk_game_path_to_ios(game_path, ip, sizeof(ip));
     size_t l = strlen(ip);
     if (l < 7) return -2;
     memcpy(ip + l - 7, ".mp4", 5);
-    int idx = pk_pak_find(&s_pak, ip);
+    int idx = pk_pak_find(pak, ip);
     if (idx < 0) return -3;
-    int64_t size = s_pak.entries[idx].size, o = 0;
+    int64_t size = pak->entries[idx].size, o = 0;
     while (o + 8 <= size) {
         uint8_t hd[16];
-        if (pk_pak_read(&s_pak, (uint32_t)idx, (uint64_t)o, hd, 16) != 0) return -4;
+        if (pk_pak_read(pak, (uint32_t)idx, (uint64_t)o, hd, 16) != 0) return -4;
         uint64_t bs = (uint64_t)hd[0] << 24 | (uint64_t)hd[1] << 16 | (uint64_t)hd[2] << 8 | hd[3];
         if (bs == 1) bs = (uint64_t)hd[8] << 56 | (uint64_t)hd[9] << 48 | (uint64_t)hd[10] << 40 | (uint64_t)hd[11] << 32 |
                           (uint64_t)hd[12] << 24 | (uint64_t)hd[13] << 16 | (uint64_t)hd[14] << 8 | hd[15];
@@ -1126,7 +1133,7 @@ static int pak_mp4_size(const char *pak_path, const char *game_path, float *w, f
             size_t n = bs > 262144 ? 262144 : (size_t)bs;
             uint8_t *m = malloc(n);
             int rc = -6;
-            if (m && pk_pak_read(&s_pak, (uint32_t)idx, (uint64_t)o, m, n) == 0) {
+            if (m && pk_pak_read(pak, (uint32_t)idx, (uint64_t)o, m, n) == 0) {
                 for (size_t i = 4; i + 100 <= n && rc != 0; i++) {
                     if (memcmp(m + i, "tkhd", 4)) continue;
                     size_t wo = i + 4 + (m[i + 4] == 1 ? 88 : 76);   /* versao 1: tempos e duracao de 64 bits */
@@ -1688,6 +1695,50 @@ static void sw_export(void *u)
         }
         pk_resume_export(&g_save, &w->mg->soul, &rs);
     }
+}
+
+static PkWidgetSys g_fskip;      /* PlaySkillMovie (compra de alma): SkipButton do WB_MainGame_RunSkill */
+static int g_fskip_on;
+
+/* No original o video roda no WB_MainGame_RunSkill (0x144e7cf60), com o SkipButton em baixo a direita (Padding Right 190, Bottom 170) e as regras do
+ * BCS_SkipButton (0x144e5a3e0): direcao destaca, X com destaque pula, toque pula. O 1o X so destaca. Retorna 1 = consumiu a entrada. */
+static int full_skip_tick(PkSchema *sc, PkIoStore *ios, const PkText *tx, const PkWHost *wh, int dir, int ok, int tap, float x, float y)
+{
+    int want = g_sw.full[0] && !g_sw.full_done && g_sw.full_chroma == 2;
+    static int s_gen, s_foc;
+    if (g_fskip_on && (!want || s_gen != g_sw.full_gen)) { pk_widget_free(&g_fskip); g_fskip_on = 0; }
+    if (!want) return 0;
+    if (s_gen != g_sw.full_gen) {
+        s_gen = g_sw.full_gen;
+        s_foc = 0;
+        pk_widget_init(&g_fskip, sc, ios, tx, wh);
+        if (pk_widget_load(&g_fskip, "/Game/Bacchus/Art/UI/Common/WB_Common_SkipButton") != 0 || !g_fskip.root) {
+            pk_logf("[SEARCH] botao Pular do video nao carregou");
+            pk_widget_free(&g_fskip);
+            return 0;
+        }
+        g_fskip_on = 1;
+        PkWNode *l = pk_widget_find(&g_fskip, "LabelText");
+        const char *t = pk_text_get(tx, "SYS_05BTN_EVT_000");
+        if (l && t) l->text = t;
+        g_fskip.root->rt_t[0] = PK_W_LAYOUT_W - 190.0f - 220.0f;
+        g_fskip.root->rt_t[1] = PK_W_LAYOUT_H - 170.0f - 60.0f;
+        pk_widget_layout(&g_fskip, 220.0f, 60.0f);
+    }
+    if (!g_fskip_on) return 0;
+    PkWNode *b = pk_widget_find(&g_fskip, "SkipButton");
+    int skip = tap ? pk_widget_hit(&g_fskip, "SkipButton", x, y) : ok && s_foc;
+    if (!skip && !s_foc && (dir || (ok && !tap))) {
+        s_foc = 1;
+        if (b) b->hovered = 1;
+        pk_widget_layout(&g_fskip, 220.0f, 60.0f);
+    }
+    if (skip) {
+        g_sw.full_done = 1;
+        pk_logf("[SEARCH] video da compra: Pular");
+        se_play("/Game/Bacchus/Audio/SE/ClickButton");
+    }
+    return 1;
 }
 
 static PkToast g_toast;          /* WB_AutoSaveToast (pk_notice.h) */
@@ -2355,6 +2406,80 @@ static void draw_world_ui(PkWidgetSys *shared, const PkChobi *c, const PkHud *hu
     if (c->msg) pk_uiw_draw(&c->msg->ws, 0, 0, 0);
     if (c->cfm) pk_uiw_draw(&c->cfm->ws, 0, 0, 0);
     if (g_sw.help.dlg_on) pk_uiw_draw(&g_sw.help.dlg, 0, 0, 0);
+}
+
+/* ---- cursor do controle (pk_cursor.h) ---- */
+static PkCursor g_cur;
+static GLuint g_cur_tex[PK_CUR_COUNT];
+static int g_cur_w[PK_CUR_COUNT], g_cur_h[PK_CUR_COUNT];
+
+static void cursor_load(void)
+{
+    PkPak *pak = game_pak(PK_PAK);
+    for (int i = 0; i < PK_CUR_COUNT; i++) {
+        char p[160];
+        snprintf(p, sizeof(p), "PUKEY_GODDESS_SHOT_TRICK/Content/Slate/Cursors/%s.png", k_pk_cursor_file[i]);
+        int id = pak ? pk_pak_find(pak, p) : -1;
+        uint8_t *f = NULL, *px = NULL;
+        size_t n = 0;
+        if (id >= 0 && pk_pak_read_all(pak, (uint32_t)id, &f, &n) == 0) px = pk_cursor_png(f, n, &g_cur_w[i], &g_cur_h[i]);
+        free(f);
+        if (!px) { pk_logf("[CURSOR] %s nao lido do .pak: sem essa imagem", p); continue; }
+        glGenTextures(1, &g_cur_tex[i]);
+        glBindTexture(GL_TEXTURE_2D, g_cur_tex[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_cur_w[i], g_cur_h[i], 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        free(px);
+    }
+    pk_logf("[CURSOR] imagens: %dx%d, %dx%d, %dx%d", g_cur_w[0], g_cur_h[0], g_cur_w[1], g_cur_h[1], g_cur_w[2], g_cur_h[2]);
+}
+
+static void cursor_draw(const PkWNode *node, const PkGlassSys *gs, const float *cam, float fov)
+{
+    static int s_log, s_ready;
+    if (!g_user.v[PK_SET_CURSOR] && !g_tour.on) { pk_cursor_reset(&g_cur); return; }   /* desligado (padrao); o teste automatico confere */
+    if (!s_ready) { s_ready = 1; cursor_load(); }
+    if (pk_cursor_tick(&g_cur, node, gs, cam, fov) && s_log < 60) {   /* as primeiras posicoes, para conferir */
+        s_log++;
+        pk_logf("[CURSOR] %s em (%.0f, %.0f): %s", k_pk_cursor_file[g_cur.shape], (double)g_cur.x, (double)g_cur.y,
+                node ? node->name : g_cur.actor > 100 ? "garrafa" : "copo");
+    }
+    int i = g_cur.shape;
+    if (!g_cur.on || !g_cur_tex[i]) return;
+    float k = PK_CURSOR_SCALE * 0.5f, w = (float)g_cur_w[i] * k, h = (float)g_cur_h[i] * k;
+    pk_ui_begin();
+    pk_ui_image(g_cur_tex[i], floorf(g_cur.x * 0.5f - k_pk_cursor_hot[i][0] * w + 0.5f), floorf(g_cur.y * 0.5f - k_pk_cursor_hot[i][1] * h + 0.5f),
+                w, h, 0, 0, 1, 1, 0xFFFFFFFFu);
+    pk_ui_end();
+}
+
+/* widget com foco na tela de cima: mesma ordem do desenho (draw_world_ui e o fim do quadro), de cima para baixo */
+static const PkWNode *cursor_world_node(const PkChobi *c, const PkHud *hud, PkMainGame *mg)
+{
+    const PkWNode *n;
+    if (c->sui && c->sui->modal && (n = pk_cursor_find(c->sui->modal))) return n;
+    if (g_fskip_on && (n = pk_cursor_find(&g_fskip))) return n;
+    if (g_sw.check.mode) return NULL;
+    if (g_sw.help.dlg_on && (n = pk_cursor_find(&g_sw.help.dlg))) return n;
+    if (c->cfm && (n = pk_cursor_find(&c->cfm->ws))) return n;
+    if (c->tips && (n = pk_cursor_find(&c->tips->ws))) return n;
+    if (c->list && (n = pk_cursor_find(&c->list->ws))) return n;
+    if (g_sw.help.focus >= 0 && g_sw.help.focus < g_sw.help.n && g_sw.help.node[g_sw.help.focus]->aw > 0.0f) return g_sw.help.node[g_sw.help.focus];
+    if (c->choice && c->choice->focus >= 0 && c->choice->nav[c->choice->focus]) return c->choice->nav[c->choice->focus];
+    if (c->sui && c->sui->dlg && (n = pk_cursor_find(c->sui->dlg))) return n;
+    if (mg) {
+        if (pk_growth_ok_ws(mg) && (n = pk_cursor_find(pk_growth_ok_ws(mg)))) return n;
+        if (pk_growth_ws(mg) && (n = pk_cursor_find(pk_growth_ws(mg)))) return n;
+        if (mg->trick) {
+            if (pkt_coin_view(mg) && (n = pk_cursor_find(pkt_coin_view(mg)))) return n;
+            if (mg->trick->has_ws && (n = pk_cursor_find(&mg->trick->ws))) return n;
+            if (mg->trick->has_run && (n = pk_cursor_find(&mg->trick->run_ws))) return n;
+        }
+    }
+    return hud && hud->ok ? pk_cursor_find(&hud->ws) : NULL;
 }
 
 /* camada com um retangulo liso opaco do tamanho da tela (fundo BK dos quadrinhos, finais): o mundo atras nao aparece */
@@ -3030,6 +3155,12 @@ int main(void) {
         g_sw.ios = &ios;
         pk_pf_texture_fn = pf_texture;
         pk_audio_init(&ios);   /* musica do titulo so entra no titulo */
+        for (int i = 0; i < 18; i++) {   /* contagem do placar: ate 25 por segundo (pk_audio.c) */
+            char nm[32], pc[160];
+            pk_board_count_sound(i < 9, i % 9 + 1, nm, sizeof(nm));
+            snprintf(pc, sizeof(pc), "PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Audio/SE/%s.uasset", nm);
+            pk_audio_keep_pcm(pc);
+        }
         if (pk_schema_load(&schema, PK_SCHEMA, &gios) == 0) {
             have_schema = 1;
             /* mipmaps ligados por padrao; ux0:data/pukey/mips_off desliga (diagnostico) */
@@ -3823,6 +3954,16 @@ int main(void) {
                 }
             }
             pk_uiw_frame_end();
+            {
+                const PkWNode *cn = NULL;
+                if (set_open) cn = pk_cursor_find(set_menu.conf_open ? &set_menu.conf.ws : &set_menu.ws);
+                else if (conf_open) cn = pk_cursor_find(&conf_dlg.ws);
+                else if (cred_open) cn = pk_cursor_find(&cred.ws);
+                else if (chobi->list) cn = pk_cursor_find(&chobi->list->ws);
+                else if (diff_open) cn = pk_cursor_find(&diff_dlg.ws);
+                else if (!boot) cn = pk_cursor_find(&wsys);
+                cursor_draw(cn, NULL, NULL, 0.0f);
+            }
             trophy_draw(title_ok, 944.0f, 532.0f);
             save_notice();
             /* o desfoque desenha num FBO: sem isto a tela fica preta no titulo (mesmo caso do fim do quadro do mundo) */
@@ -4127,6 +4268,17 @@ int main(void) {
                         static int s_dc;   /* descarte: marca a carta focada a cada 3 s e confirma */
                         if (++s_dc % 180 == 0) tok = 1;
                         else if (s_dc % 180 == 90 && !g_sw.mg->trick->disc_ok) tdir = 4;
+                    } else if (g_debug_diff == 7 && pkt_cancel_is_open(g_sw.mg)) {
+                        /* diagnostico: no 1o video de carta aperta O (Voltar); no 2o, X duas vezes (Pular); os outros correm inteiros */
+                        static int s_cv, s_cg = -1;
+                        const PkTrickUi *cu = g_sw.mg->trick;
+                        if (s_cg != g_tour.gen) { s_cg = g_tour.gen; s_cv = 0; }
+                        if (cu && cu->has_run && !cu->run_closing) {
+                            float a = cu->run_elapsed;
+                            if (s_cv == 0 && a >= 1.5f) { tcancel = 1; s_cv = 1; }
+                            else if (s_cv == 1 && a >= 1.0f && a < 1.5f) { tok = 1; s_cv = 2; }
+                            else if (s_cv == 2 && a >= 2.0f) { tok = 1; s_cv = 3; }
+                        }
                     } else if (g_debug_diff == 7 && pkt_coin_view(g_sw.mg)) {
                         static int s_cn;
                         if (++s_cn % 180 == 0) tok = 1;
@@ -4173,6 +4325,18 @@ int main(void) {
                     nx = q == 180 || q == 600;
                     cdir = q == 540 || q == 560 ? 2 : 0;
                     if (q == 420) pk_chobi_input_cancel(chobi);
+                }
+                {
+                    int fok = (pressed & SCE_CTRL_CROSS) != 0;
+                    if (g_debug_diff == 7) {   /* diagnostico: destaca e pula o 1o video de compra */
+                        static int s_fg, s_fn;
+                        if (g_fskip_on && s_fg != g_sw.full_gen) { s_fg = g_sw.full_gen; s_fn++; }
+                        static int s_ff;
+                        s_ff = g_fskip_on && s_fn == 1 ? s_ff + 1 : 0;
+                        fok = s_ff == 60 || s_ff == 120;
+                        if (g_fskip_on) nx = 0;
+                    }
+                    if (full_skip_tick(&schema, &ios, &text, &ui_host, cdir, fok, tap, tap_x, tap_y)) cdir = nx = tap = 0;
                 }
                 if (pk_chobi_can_skip(chobi)) {   /* SkipButton: START segurado 0,5 s (0x144e65e50) ou toque */
                     static float s_hold;
@@ -4235,6 +4399,7 @@ int main(void) {
             if (to_title) {
                 /* OpenLevel(titulo): solta o jogo e refaz o WB_Title (as animacoes de saida mexeram nele) */
                 pk_toast_free(&g_toast);
+                if (g_fskip_on) { pk_widget_free(&g_fskip); g_fskip_on = 0; }
                 g_toast_req = g_vfx_script = 0;
                 voice_effect_tick(0);
                 if (shared_ui) {
@@ -4641,6 +4806,7 @@ int main(void) {
             if (g_sw.full_chroma) pk_ui_image_chroma(vf.tex, 0, 0, SCREEN_W, SCREEN_H, 0, 0, vf.u1, vf.v1, 0xFFFFFFFFu);
             else pk_ui_image(vf.tex, 0, 0, SCREEN_W, SCREEN_H, 0, 0, vf.u1, vf.v1, 0xFFFFFFFFu);
             pk_ui_end();
+            if (g_fskip_on && !g_sw.full_done && !menu_open) pk_uiw_draw(&g_fskip, 0, 0, 0);
         }
         if (chobi->sui && !menu_open) {   /* ShowScreenImage, WhiteOut, ItemGet/SoulResult */
             if (chobi->sui->scr.ndraws) pk_uiw_draw(&chobi->sui->scr, 0, 0, 0);
@@ -4679,6 +4845,16 @@ int main(void) {
             glDisable(GL_SCISSOR_TEST);
         }
         pk_uiw_frame_end();
+        if (menu_open) {
+            const PkWidgetSys *ly[4];
+            const PkWNode *cn = NULL;
+            for (int i = pk_gamemenu_layers(&gmenu, ly) - 1; i >= 0 && !cn; i--) cn = pk_cursor_find(ly[i]);
+            cursor_draw(cn, NULL, m, fov);
+        } else {
+            const PkWNode *cn = cursor_world_node(chobi, g_sw.hud, g_sw.mg);
+            if (!cn && (!g_sw.active || (g_sw.search_phase && g_sw.pl.control))) pk_cursor_reset(&g_cur);   /* andando */
+            cursor_draw(cn, g_sw.glass, m, fov);
+        }
         trophy_draw(menu_open, 944.0f, 532.0f);
         save_notice();
         photo_tick();

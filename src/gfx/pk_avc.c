@@ -39,6 +39,7 @@ static struct {
     uint64_t next_us;
     unsigned seq;
     uint64_t t_play;
+    uint64_t t_ready;                  /* quando o arquivo da geracao rdy_gen acabou de ser lido */
 } g;
 
 static void lock(void)   { sceKernelLockLwMutex(&g.mx, 1, NULL); }
@@ -134,7 +135,7 @@ static int worker(SceSize args, void *argp)
             else if (ms > 30) g.log("[AVC] leitura do clipe em %u ms", ms);
             lock();
             if (r != 0) { g.err_gen = gen; g.err_file = 1; }
-            else { g.len_s = (float)m.n * (m.frame_s > 0.0f ? m.frame_s : 1.0f / 24.0f); g.frame_s = m.frame_s > 0.0f ? m.frame_s : 1.0f / 24.0f; g.rdy_gen = gen; }
+            else { g.len_s = (float)m.n * (m.frame_s > 0.0f ? m.frame_s : 1.0f / 24.0f); g.frame_s = m.frame_s > 0.0f ? m.frame_s : 1.0f / 24.0f; g.t_ready = sceKernelGetProcessTimeWide(); g.rdy_gen = gen; }
             unlock();
             continue;
         }
@@ -263,6 +264,14 @@ float pk_avc_length(void)
     float s = g.rdy_gen == g.gen ? g.len_s : 0.0f;
     unlock();
     return s;
+}
+
+unsigned pk_avc_wait_ms(void)
+{
+    lock();
+    unsigned ms = g.rdy_gen == g.gen && g.shown_gen != g.gen ? (unsigned)((sceKernelGetProcessTimeWide() - g.t_ready) / 1000) : 0;
+    unlock();
+    return ms;
 }
 
 int pk_avc_index(void)

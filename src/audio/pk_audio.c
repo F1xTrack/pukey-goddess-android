@@ -41,6 +41,9 @@ typedef struct {
     float    vol;
     int      paused;
     int      bus;         /* PK_AUDIO_BUS_* (volume do usuario) */
+    int      mem;         /* som na memoria (g_keep) */
+    int      sync;        /* id da voz a acompanhar (pk_audio_play_from) ate as duas ficarem na mesma amostra; 0 = nao */
+    int      wait;        /* amostras de silencio antes de comecar */
     PkUeba   s;
     float    buf[SRC_BUF * 2];
     int      buf_len, buf_pos;
@@ -48,6 +51,13 @@ typedef struct {
     uint32_t frac;
     float    cur[2], nxt[2];
 } Voice;
+
+/* Sons guardados decodificados. Contagem de 50 em 1 s = ate 25 vozes de 0,5 s: decodificando na hora o grao passava dos 21 ms
+ * (27,9 e 40 ms medidos no Vita) e a saida estalava. ok: 0 pedido, 1 pronto, -1 falhou. So a abridora escreve pcm. */
+#define MAX_KEEP 20
+static struct { char path[256]; PkPcm pcm; volatile int ok; int seen; } g_keep[MAX_KEEP];
+static volatile int         g_nkeep;
+static float                g_limit = 1.0f;
 
 static PkIoStore           *g_ios;
 static Voice                g_voices[PK_AUDIO_VOICES];
@@ -114,6 +124,44 @@ static int mix_voice(Voice *v, float *mix, int n)
     return 1;
 }
 
+static int voice_pos(const Voice *v) { return (int)v->s.produced - (v->buf_len - v->buf_pos); }
+
+/* amostras que a voz v esta adiantada (> 0) ou atrasada (< 0) em relacao a o, na volta mais curta do loop */
+static int voice_lead(const Voice *v, const Voice *o)
+{
+    const int n = (int)v->s.total_samples;
+    int d = (voice_pos(v) - voice_pos(o)) % n;
+    return d > n / 2 ? d - n : d < -(n / 2) ? d + n : d;
+}
+
+/* As versoes da trilha da partida sao a mesma musica: na troca (2 s com as duas tocando) tem de estar na mesma amostra. Antes a
+ * nova entrava com o atraso de abrir o arquivo mais o arredondamento da busca (blocos de 40 ms) e o som saia dobrado. A nova
+ * abre SYNC_LEAD a frente e espera aqui; se a abertura demorou mais que isso, pula amostras, um pouco por grao.
+ * Chamada antes de mixar o grao, com as duas vozes no mesmo ponto. 1 = pode tocar */
+#define SYNC_LEAD 0.15f
+#define SYNC_SKIP 3072
+static int sync_voice(Voice *v)
+{
+    const Voice *o = NULL;
+    for (int i = 0; i < PK_AUDIO_VOICES; i++) if (g_voices[i].active && g_voices[i].id == v->sync) o = &g_voices[i];
+    if (!o || v->s.rate != PK_AUDIO_RATE || o->s.rate != v->s.rate || o->s.total_samples != v->s.total_samples || !v->s.total_samples) {
+        pk_logf("[AUDIO] voz %d: sem alinhar com a %d", v->id, v->sync);
+        v->sync = 0;
+        return 1;
+    }
+    int d = voice_lead(v, o), k = 0;
+    for (; d < 0 && k < SYNC_SKIP; d++, k++) {
+        v->cur[0] = v->nxt[0];
+        v->cur[1] = v->nxt[1];
+        if (!fetch(v, v->nxt)) break;
+    }
+    if (d < 0) return 0;
+    v->wait = voice_lead(v, o);
+    pk_logf("[AUDIO] voz %d alinhada com a %d: entra em %d amostras%s", v->id, v->sync, v->wait, k ? " (abriu tarde)" : "");
+    v->sync = 0;
+    return 1;
+}
+
 static int audio_thread(SceSize args, void *argp)
 {
     (void)args; (void)argp;
@@ -124,9 +172,15 @@ static int audio_thread(SceSize args, void *argp)
         sceKernelLockLwMutex(&g_lock, 1, NULL);
         const int fx = g_fx && pk_voicefx_busy(g_fx);
         if (fx) memset(g_vmix, 0, sizeof(g_vmix));
+        for (int i = 0; i < PK_AUDIO_VOICES; i++)   /* antes de qualquer voz andar neste grao */
+            if (g_voices[i].active && g_voices[i].sync) sync_voice(&g_voices[i]);
         for (int i = 0; i < PK_AUDIO_VOICES; i++) {
             Voice *v = &g_voices[i];
-            if (v->active && !v->paused && !mix_voice(v, fx && v->bus == PK_AUDIO_BUS_VOICE ? g_vmix : g_mix, PK_AUDIO_GRAIN)) {
+            if (v->sync) continue;
+            const int w = v->wait < PK_AUDIO_GRAIN ? v->wait : PK_AUDIO_GRAIN;
+            if (v->active && w) v->wait -= w;
+            if (v->active && !v->paused && w < PK_AUDIO_GRAIN &&
+                !mix_voice(v, (fx && v->bus == PK_AUDIO_BUS_VOICE ? g_vmix : g_mix) + 2 * w, PK_AUDIO_GRAIN - w)) {
                 v->zombie = 1;   /* antes do active: para a thread do jogo a voz nunca parece livre (o streamer espera g_lock) */
                 __sync_synchronize();
                 v->active = 0;
@@ -137,6 +191,7 @@ static int audio_thread(SceSize args, void *argp)
             for (int i = 0; i < PK_AUDIO_GRAIN * 2; i++) g_mix[i] += g_vmix[i];
         }
         sceKernelUnlockLwMutex(&g_lock, 1);
+        pk_limiter_run(&g_limit, g_mix, PK_AUDIO_GRAIN);
         int16_t *o = g_out[which];
         for (int i = 0; i < PK_AUDIO_GRAIN * 2; i++) {
             float f = g_mix[i] * 32767.0f;
@@ -180,7 +235,14 @@ static int streamer_thread(SceSize args, void *argp)
 static void open_voice(Voice *v)
 {
     PkUeba s;
-    int r = pk_ueba_open(&s, g_ios, v->path);
+    int r = 0, kept = 0;
+    for (int i = 0; v->mem && i < g_nkeep && !kept; i++)
+        if (g_keep[i].ok == 1 && !strcmp(g_keep[i].path, v->path)) {
+            pk_ueba_open_pcm(&s, &g_keep[i].pcm);
+            kept = 1;
+            if (!g_keep[i].seen++) pk_logf("[AUDIO] voz %d: %s (da memoria)", v->id, v->path);
+        }
+    if (!kept) r = pk_ueba_open(&s, g_ios, v->path);
     if (r < 0) {
         pk_logf("[AUDIO] nao abriu %s (%d)", v->path, r);
         v->opening = OP_NONE;
@@ -188,6 +250,12 @@ static void open_voice(Voice *v)
     }
     s.loop = v->loop;
     float at = v->at;
+    if (v->sync) {   /* onde a outra voz vai estar quando esta puder comecar */
+        const Voice *o = find_voice(v->sync);
+        const int r2 = o && o->active && o->s.total_samples == s.total_samples ? o->s.rate : 0;   /* so versoes da mesma musica */
+        if (r2 > 0) at = (float)voice_pos(o) / (float)r2 + SYNC_LEAD;
+        else v->sync = 0;
+    }
     const float len = (float)s.total_samples / (float)s.rate;
     while (len > 0.0f && at >= len) at -= len;
     if (at > 0.0f && pk_ueba_seek(&s, (uint32_t)(at * (float)s.rate)) != 0) { pk_logf("[AUDIO] posicao %.1f s nao achada", (double)at); at = 0.0f; }
@@ -205,7 +273,7 @@ static void open_voice(Voice *v)
     }
     v->active = 1;
     __sync_synchronize();
-    pk_logf("[AUDIO] voz %d: %s (%d ch, %d Hz, %.1f s%s, de %.1f s)", id, v->path, ch, rate, (double)len, v->loop ? ", loop" : "", (double)at);
+    if (!kept) pk_logf("[AUDIO] voz %d: %s (%d ch, %d Hz, %.1f s%s, de %.1f s)", id, v->path, ch, rate, (double)len, v->loop ? ", loop" : "", (double)at);
     v->opening = OP_NONE;
 }
 
@@ -221,8 +289,20 @@ static int opener_thread(SceSize args, void *argp)
                 if (v->opening == OP_CANCEL) v->opening = OP_NONE;
                 else if (v->opening == OP_WANT && (!b || v->id < b->id)) b = v;
             }
-            if (!b || g_quit) break;
-            open_voice(b);
+            if (g_quit) break;
+            if (b) { open_voice(b); continue; }
+            int k = 0;   /* sem voz esperando: decodifica um dos sons guardados */
+            while (k < g_nkeep && g_keep[k].ok) k++;
+            if (k >= g_nkeep) break;
+            int r = pk_ueba_decode_all(g_ios, g_keep[k].path, &g_keep[k].pcm);
+            if (r) pk_logf("[AUDIO] %s nao ficou na memoria (%d): decodificado na hora", g_keep[k].path, r);
+            __sync_synchronize();
+            g_keep[k].ok = r ? -1 : 1;
+            if (k + 1 == g_nkeep) {
+                size_t sz = 0;
+                for (int i = 0; i < g_nkeep; i++) sz += (size_t)g_keep[i].pcm.samples * (size_t)g_keep[i].pcm.channels * 2;
+                pk_logf("[AUDIO] %d sons curtos na memoria (%u KB)", g_nkeep, (unsigned)(sz >> 10));
+            }
         }
     }
     return sceKernelExitDeleteThread(0);
@@ -264,10 +344,21 @@ void pk_audio_shutdown(void)
         if (v->active || v->zombie) pk_ueba_close(&v->s);
         v->active = v->zombie = 0;
     }
+    for (int i = 0; i < g_nkeep; i++) free(g_keep[i].pcm.data);
+    g_nkeep = 0;
     if (g_port >= 0) { sceAudioOutReleasePort(g_port); g_port = -1; }
     sceKernelDeleteLwMutex(&g_lock);
     pk_voicefx_free(g_fx);
     g_fx = NULL;
+}
+
+void pk_audio_keep_pcm(const char *uasset_path)
+{
+    if (g_nkeep >= MAX_KEEP || g_op_sema < 0) { pk_logf("[AUDIO] %s: sem lugar na memoria de sons", uasset_path); return; }
+    snprintf(g_keep[g_nkeep].path, sizeof(g_keep[0].path), "%s", uasset_path);
+    __sync_synchronize();
+    g_nkeep++;
+    sceKernelSignalSema(g_op_sema, 1);
 }
 
 int pk_audio_play(const char *uasset_path, float volume, int loop)
@@ -304,7 +395,10 @@ int pk_audio_play_from(const char *uasset_path, float volume, int loop, int bus,
         if (o) at = o->active ? (r > 0 ? (float)o->s.produced / (float)r : 0.0f) : o->at;
     }
     /* a contagem rapida do placar enchia o mixer e a fala que comecava junto nao tocava: efeito sonoro nao usa as ultimas vagas */
-    int skip = bus == PK_AUDIO_BUS_SE ? PK_AUDIO_KEEP : 0;
+    int skip = bus == PK_AUDIO_BUS_SE ? PK_AUDIO_KEEP : 0, mem = 0, dec = 0;
+    for (int i = 0; i < g_nkeep && !mem; i++) mem = g_keep[i].ok == 1 && !strcmp(g_keep[i].path, uasset_path);
+    for (int i = 0; i < PK_AUDIO_VOICES; i++) dec += (g_voices[i].active || g_voices[i].opening) && !g_voices[i].mem;
+    if (skip && !mem && dec >= PK_AUDIO_DECODE) { pk_logf("[AUDIO] sem voz livre para %s", uasset_path); return -10; }
     for (int i = 0; i < PK_AUDIO_VOICES; i++) {
         Voice *v = &g_voices[i];
         if (v->active || v->zombie || v->opening) continue;
@@ -315,7 +409,9 @@ int pk_audio_play_from(const char *uasset_path, float volume, int loop, int bus,
         v->vol = volume;
         v->bus = bus > 0 && bus < PK_AUDIO_BUS_COUNT ? bus : PK_AUDIO_BUS_SE;
         v->loop = loop;
+        v->mem = mem;
         v->at = at;
+        v->sync = from >= 0 && loop ? from : 0;
         snprintf(v->path, sizeof(v->path), "%s", uasset_path);
         const int id = v->id = g_next_id++;
         __sync_synchronize();

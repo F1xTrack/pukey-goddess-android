@@ -83,6 +83,40 @@ out:
     return rc;
 }
 
+void pk_ueba_open_pcm(PkUeba *s, const PkPcm *p)
+{
+    memset(s, 0, sizeof(*s));
+    s->ubulk_idx = s->next_idx = s->want_idx = -1;
+    s->mem = p->data;
+    s->channels = p->channels;
+    s->rate = p->rate;
+    s->total_samples = p->samples;
+}
+
+int pk_ueba_decode_all(PkIoStore *ios, const char *uasset_path, PkPcm *out)
+{
+    PkUeba s;
+    float b[512 * 2];
+    memset(out, 0, sizeof(*out));
+    int rc = pk_ueba_open(&s, ios, uasset_path), n = 0;
+    if (rc < 0) return rc;
+    out->data = malloc(sizeof(int16_t) * (size_t)s.total_samples * (size_t)s.channels);
+    if (!out->data) { pk_ueba_close(&s); return -20; }
+    while (out->samples < s.total_samples && (n = pk_ueba_read(&s, b, 512)) > 0) {
+        int16_t *o = out->data + (size_t)out->samples * (size_t)s.channels;
+        for (int i = 0; i < n * s.channels; i++) {
+            float f = b[i] * 32767.0f;
+            o[i] = (int16_t)(f > 32767.0f ? 32767.0f : f < -32767.0f ? -32767.0f : f < 0.0f ? f - 0.5f : f + 0.5f);
+        }
+        out->samples += (uint32_t)n;
+    }
+    out->channels = s.channels;
+    out->rate = s.rate;
+    pk_ueba_close(&s);
+    if (n < 0 || !out->samples) { free(out->data); memset(out, 0, sizeof(*out)); return -21; }
+    return 0;
+}
+
 static int read_chunk(PkUeba *s, int idx, uint8_t *dst)
 {
     const PkUebaChunk *c = &s->chunks[idx];
@@ -152,6 +186,13 @@ static int next_frame(PkUeba *s)
 int pk_ueba_read(PkUeba *s, float *out, int frames)
 {
     if (s->error) return -1;
+    if (s->mem) {
+        int n = s->total_samples - s->produced < (uint32_t)frames ? (int)(s->total_samples - s->produced) : frames;
+        const int16_t *p = s->mem + (size_t)s->produced * (size_t)s->channels;
+        for (int i = 0; i < n * s->channels; i++) out[i] = (float)p[i] * (1.0f / 32767.0f);
+        s->produced += (uint32_t)n;
+        return n;
+    }
     int done = 0;
     while (done < frames && s->produced < s->total_samples) {
         if (s->pcm_pos >= s->pcm_len) {
@@ -173,6 +214,7 @@ int pk_ueba_read(PkUeba *s, float *out, int frames)
 
 void pk_ueba_rewind(PkUeba *s)
 {
+    if (s->mem) { s->produced = 0; return; }
     s->cur_chunk = 0;
     s->clen = s->cpos = 0;
     s->pcm_len = s->pcm_pos = 0;
@@ -188,6 +230,7 @@ int pk_ueba_seek(PkUeba *s, uint32_t sample)
 {
     pk_ueba_rewind(s);
     if (sample == 0 || sample >= s->total_samples) return sample ? -1 : 0;
+    if (s->mem) { s->produced = sample; return 0; }
     int i = (int)((uint64_t)sample * (uint64_t)s->chunk_count / s->total_samples), up = 0;
     for (int tries = 0; tries < 2 * s->chunk_count + 2; tries++) {
         s->cur_chunk = i;

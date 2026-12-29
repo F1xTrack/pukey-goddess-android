@@ -384,13 +384,16 @@ static int avc_update(PkVideoFrame *out)
 {
     const void *buf;
     int fresh, r = pk_avc_frame(&buf, &fresh);
-    if (r < 0 || (!fresh && sceKernelGetProcessTimeWide() - g_open_time > 3000000)) {
+    /* Conta so o tempo do decodificador: o cartao do Vita as vezes para por segundos (3,6 s para ler 130 KB no log de
+     * 28/12, no destaque do truque duplo). O limite contava a leitura, a Fam caia no AvPlayer e ficava nele ate o fim da sessao. */
+    const int stuck = r >= 0 && !fresh && pk_avc_wait_ms() > 3000, file = r < 0 && pk_avc_error_is_file();
+    if (r < 0 || stuck) {
         static int s_fail;
         static uint64_t s_redo;
         /* o decodificador parou no meio (ex.: volta da suspensao): refaz so ele e recomeca o clipe, uma vez a cada 10 s */
-        if (r < 0 && !pk_avc_error_is_file() && sceKernelGetProcessTimeWide() - s_redo > 10000000) {
+        if (!file && sceKernelGetProcessTimeWide() - s_redo > 10000000) {
             s_redo = sceKernelGetProcessTimeWide();
-            pk_logf("[VIDEO] decodificador proprio parou em %s: recriando", g_path);
+            pk_logf("[VIDEO] decodificador proprio %s em %s: recriando", stuck ? "sem quadro ha 3 s" : "parou", g_path);
             avc_shutdown();
             char again[256];
             memcpy(again, g_path, sizeof(again));
@@ -399,7 +402,7 @@ static int avc_update(PkVideoFrame *out)
             return 1;
         }
         pk_logf("[VIDEO] decodificador proprio: %s em %s: AvPlayer", r < 0 ? "erro" : "sem quadro em 3 s", g_path);
-        if (r >= 0 || (!pk_avc_error_is_file() && ++s_fail >= 3)) g_avc_bad = 1;
+        if (!file && ++s_fail >= 3) g_avc_bad = 1;   /* os clipes seguintes voltam ao decodificador proprio */
         int bad = g_avc_bad;
         g_avc_bad = 1;   /* este clipe vai pelo AvPlayer */
         char path[256];
@@ -463,8 +466,14 @@ static int player_update(PkVideoFrame *out)
     /* O AvPlayer tem so 2 buffers de saida: pedir o proximo quadro devolve o anterior ao decodificador, que
      * pode reescreve-lo enquanto a GPU ainda desenha com ele (linha de "tearing" no video). Com sync, espera
      * a GPU terminar o quadro anterior antes. */
-    if (g_sync) glFinish();
+    /* No mundo (g_sync 0) o player so e consultado perto da hora do proximo quadro, para o glFinish nao custar em todos. Sem
+     * esperar, pedacos de dois quadros apareciam juntos na Fam. */
+    static uint64_t s_got;
+    const uint64_t now = sceKernelGetProcessTimeWide();
+    if (!g_sync && g_last.tex && now - s_got < 25000) { *out = g_last; return 1; }
+    glFinish();
     if (sceAvPlayerGetVideoData(g_player, &fr)) {
+        s_got = now;
         show_frame(fr.pData, (int)fr.details.video.width, (int)fr.details.video.height);
     }
     *out = g_last;

@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "PUKEY GODDESS SHOT TRICK")
 set(VITA_TITLEID  "PUKE00001")
-set(VITA_VERSION  "01.12")
+set(VITA_VERSION  "01.13")
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
 
 set(CMAKE_C_STANDARD 11)
@@ -66,6 +66,7 @@ target_link_libraries(${PROJECT_NAME}
   SceNpTrophy_stub
   SceRtc_stub
   SceKernelDmacMgr_stub
+  z
   mathneon
   stdc++
   m

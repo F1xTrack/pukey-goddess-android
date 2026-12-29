@@ -40,7 +40,7 @@ Funcionam a abertura, o título, o prólogo, as partidas dos 5 níveis, a explor
 
 ### Atualizando de uma versão anterior
 
-**Já converteu o jogo para a v1.0.1 ou v1.1.0? Não converta de novo.** Baixe só o `pukey_vita.vpk` e instale por cima do antigo pelo VitaShell.
+**Já converteu o jogo com a v1.0.1 ou mais nova? Não converta de novo.** Baixe só o `pukey_vita.vpk` e instale por cima do antigo pelo VitaShell.
 Os arquivos convertidos que estão no cartão continuam valendo e o save é mantido.
 
 Se o Windows mostrar "O Windows protegeu o computador", clique em *Mais informações* e *Executar assim mesmo*: o programa não é assinado. No fim, a
@@ -93,7 +93,7 @@ Na primeira vez que cada cena aparece o jogo compila shaders e pode parar alguns
 | --- | --- |
 | Direcional | menus, escolhas, foco nos copos e cartas |
 | X | confirmar, interagir |
-| O | voltar, cancelar |
+| O | voltar, cancelar; no vídeo de uma carta, desfaz o uso da carta |
 | Triângulo | "Ver status" (escolha do copo) e "Ver mão" (escolha das bebidas) |
 | Analógico esquerdo / direito | andar / olhar (exploração) |
 | L / R | trocar de aba nos menus |
@@ -128,6 +128,7 @@ por conta própria (não precisa de plugin de overclock).
 Há travadas curtas ao carregar algumas cenas; a maior medida foi de 0,7 s. Na primeira vez que o jogo roda, os shaders ainda são compilados e a espera
 no começo é maior (já foi medida em 6,3 s). Configurações → Resolução
 permite 960×544 (mais nítido e mais lento) e a taxa pode ser limitada a 30.
+Configurações → Cursor mostra o cursor de controle da versão de PC (desligado por padrão).
 
 ## Limitações
 

@@ -26,6 +26,7 @@
 #include "pk_mgext.h"
 #include "pk_run.h"
 #include "pk_maingame.h"
+#include "pk_cursor.h"
 #include "pk_help.h"
 #include "pk_hud.h"
 #include "pk_gamemenu.h"
@@ -343,12 +344,13 @@ int main(int argc, char **argv)
         /* menu de configuracoes; argv[7] = sequencia de teclas: u d l r (direcoes), L R (abas), x (X), o (O) */
         PkUserSettings us;
         pk_settings_defaults(&us);
+        for (int i = 0; i < PK_LANG_COUNT; i++) if (!strcmp(pk_settings_culture(i), lang)) us.v[PK_SET_LANGUAGE] = i;
         if (pk_settings_menu_open(&smenu, &s, &ios, &txt, &host, &us, 0) != 0) { fprintf(stderr, "settings\n"); return 1; }
         for (const char *k = argc >= 8 ? argv[7] : ""; *k; k++) {
             int dir = *k == 'u' ? 1 : *k == 'd' ? 2 : *k == 'l' ? 3 : *k == 'r' ? 4 : 0;
             int r = pk_settings_menu_input(&smenu, 1.0f, dir, *k == 'L' ? -1 : *k == 'R' ? 1 : 0, *k == 'x', *k == 'o', 0, 0, 0);
-            fprintf(stderr, "[TESTE] '%c' -> foco %s, r=%d%s\n", *k, smenu.focus_nodes[smenu.focus]->name, r,
-                    smenu.conf_open ? " (confirmacao)" : "");
+            fprintf(stderr, "[TESTE] '%c' -> foco %s, r=%d%s cursor %d (edicao %d)\n", *k, smenu.focus_nodes[smenu.focus]->name, r,
+                    smenu.conf_open ? " (confirmacao)" : "", smenu.cur.v[PK_SET_CURSOR], smenu.edit.v[PK_SET_CURSOR]);
         }
         wsp = smenu.conf_open ? &smenu.conf.ws : &smenu.ws;
     } else if (!strcmp(argv[5], "CHOBI")) {
@@ -549,9 +551,26 @@ int main(int argc, char **argv)
                     pk_maingame_input(&mg, go ? 0 : 4, go, 0, 0, 0.0f, 0.0f);
                 }
             }
+            if (getenv("PK_CURSOR") && mg.trick && mg.trick->has_ws) {   /* onde o cursor cai na tela de cartas (pk_cursor.h) */
+                static PkCursor s_cur;
+                float cam0[16] = { 0 };
+                const PkWNode *cn = pk_cursor_find(&mg.trick->ws);
+                if (pk_cursor_tick(&s_cur, cn, NULL, cam0, 70.0f))
+                    printf("[CURSOR] t=%.2f foco %d %s imagem %d em (%.1f, %.1f)\n", (double)f / 60.0, mg.trick->focus, cn->name, s_cur.shape, (double)s_cur.x, (double)s_cur.y);
+            }
+            if (mg.trick && mg.trick->has_run && !mg.trick->run_closing) {   /* video da carta: PK_VIDEO=<s><v|p|f>: Voltar, Pular (X, X) ou foto */
+                const char *pv = getenv("PK_VIDEO");
+                static int s_v;
+                char act = pv && *pv ? pv[strlen(pv) - 1] : 0;
+                if (act && mg.trick->run_elapsed >= (float)atof(pv)) {
+                    if (act == 'f') { wsp = &mg.trick->run_ws; break; }
+                    if (act == 'v' && !s_v++) pk_maingame_input(&mg, 0, 0, 1, 0, 0.0f, 0.0f);
+                    if (act == 'p' && s_v < 2 && f % 10 == 0) { s_v++; pk_maingame_input(&mg, 0, 1, 0, 0, 0.0f, 0.0f); }
+                }
+            }
             if (getenv("PK_CUTIN") && ch.ov && ch.ov->it[PK_OV_FLIP].on && ch.ov->it[PK_OV_FLIP].t > 0.5f) { wsp = &ch.ov->ws; break; }
             if (getenv("PK_STOP") && mg.suggest_ui && mg.step == 3 && mg.t > 1.0f) break;   /* fotografa a regra sugerida */
-            if (pkt_coin_view(&mg) && !gs.waiting && f % 180 == 0) pk_maingame_input(&mg, 0, 1, 0, 0, 0.0f, 0.0f);
+            if (pkt_coin_view(&mg) && !pkt_cancel_is_open(&mg) && !gs.waiting && f % 180 == 0) pk_maingame_input(&mg, 0, 1, 0, 0, 0.0f, 0.0f);
             int cdir = 0, ok = 0;
             if (ch.choice && ch.choice->pressed < 0) {
                 if (open_f < 0) open_f = f;

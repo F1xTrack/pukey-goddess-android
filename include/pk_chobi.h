@@ -216,7 +216,7 @@ typedef struct {
     /* SetPlayerLocation / SetPlayerRotation (pitch, yaw, roll); NULL = nao mexe */
     void (*player_place)(void *user, const float *loc, const float *rot);
     /* PlayFullscreenMovie: '/Game/Bacchus/Movie/...' por cima de tudo; done = fim do video (ou nada tocando) */
-    void (*fullscreen)(void *user, const char *source, int keep_on_end, int chroma);
+    void (*fullscreen)(void *user, const char *source, int keep_on_end, int chroma);   /* chroma 2 = PlaySkillMovie (com o botao Pular) */
     int  (*fullscreen_done)(void *user);
     /* CallFunction no BP_InteractObjectReward (ShowChoiseWidget, HideSoul, StopSoulLoopSE) */
     void (*call_function)(void *user, const char *name);

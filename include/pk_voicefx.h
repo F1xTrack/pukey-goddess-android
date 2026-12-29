@@ -21,4 +21,8 @@ int  pk_voicefx_busy(const PkVoiceFx *f);
 /* bus: n amostras estereo intercaladas so com as vozes; sai o seco + efeito no lugar */
 void pk_voicefx_run(PkVoiceFx *f, float *bus, int n);
 
+/* Limitador da saida (escolha do port): n amostras estereo. So age quando a soma dos sons passa do maximo: baixa o volume do bloco em vez de
+ * cortar a onda (o corte seco e um estalo) e volta aos poucos (0,25 s). *gain comeca em 1. Abaixo do maximo nao muda nada. */
+void pk_limiter_run(float *gain, float *mix, int n);
+
 #endif

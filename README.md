@@ -40,7 +40,7 @@ See [Limitations](#limitations).
 
 ### Updating from an older version
 
-**Already converted the game for v1.0.1 or v1.1.0? Do not convert again.** Download only `pukey_vita.vpk` and install it over the old one with VitaShell.
+**Already converted the game with v1.0.1 or newer? Do not convert again.** Download only `pukey_vita.vpk` and install it over the old one with VitaShell.
 The converted files on the memory card still work and your save is kept.
 
 If Windows shows "Windows protected your PC", click *More info* and *Run anyway*: the program is not signed. You can delete the folder when you are done.
@@ -92,7 +92,7 @@ The first time each scene appears the game compiles shaders and may pause for a 
 | --- | --- |
 | D-pad | menus, choices, focus on glasses and cards |
 | Cross | confirm, interact |
-| Circle | back, cancel |
+| Circle | back, cancel; during a trick card video, takes the card back |
 | Triangle | "View status" (choosing a glass) and "View hand" (choosing drinks) |
 | Left / right stick | walk / look (exploration) |
 | L / R | switch tabs in menus |
@@ -127,6 +127,7 @@ itself (no overclock plugin needed).
 There are short stalls when some scenes load; the longest measured was 0.7 s. The first time the game runs, shaders are
 still being compiled and the initial wait is longer (6.3 s was measured once).
 Settings → Resolution offers 960×544 (sharper and slower), and the frame rate can be limited to 30.
+Settings → Cursor shows the controller cursor of the PC version (off by default).
 
 ## Limitations
 

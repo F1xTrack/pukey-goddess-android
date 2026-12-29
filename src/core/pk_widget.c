@@ -471,6 +471,12 @@ static void pbrush(PkWidgetSys *ws, const PSet *ps, const char *prefix, PkWBrush
     b->draw_as = (uint8_t)pi(ps, p, 3);
     snprintf(p, sizeof(p), "%s.TintColor", prefix);
     pslatecol(ps, p, k_white, b->tint);
+    snprintf(p, sizeof(p), "%s.OutlineSettings.Width", prefix);
+    b->ol_w = pf(ps, p, 0.0f);
+    if (b->ol_w > 0.0f) {
+        snprintf(p, sizeof(p), "%s.OutlineSettings.Color", prefix);
+        pslatecol(ps, p, k_white, b->ol);
+    }
     static const char *mk[4] = { "Left", "Top", "Right", "Bottom" };
     for (int k = 0; k < 4; k++) {
         snprintf(p, sizeof(p), "%s.Margin.%s", prefix, mk[k]);
@@ -1231,6 +1237,21 @@ static void draw_brush(PkWidgetSys *ws, const PkWBrush *b, const float col[4], c
     set_rot(d, x);
 }
 
+/* contorno do RoundedBox (Skip e Back das cartas: 2 px, branco 60%). APROXIMACAO: cantos retos (raio 6 = 3 pixels no Vita) */
+static void draw_outline(PkWidgetSys *ws, const PkWBrush *b, const Xf *x, float px, float py, float pw, float ph)
+{
+    float o = b->ol_w;
+    if (o <= 0.0f || b->res || b->tint[3] <= 0.0f || pw < 2.0f * o || ph < 2.0f * o) return;
+    PkWBrush e;
+    memset(&e, 0, sizeof(e));
+    e.draw_as = 3;
+    memcpy(e.tint, b->ol, sizeof(e.tint));
+    draw_brush(ws, &e, k_white, x, px, py, pw, o);
+    draw_brush(ws, &e, k_white, x, px, py + ph - o, pw, o);
+    draw_brush(ws, &e, k_white, x, px, py + o, o, ph - 2.0f * o);
+    draw_brush(ws, &e, k_white, x, px + pw - o, py + o, o, ph - 2.0f * o);
+}
+
 typedef struct {
     PkWidgetSys   *ws;
     const PkWNode *n;
@@ -1627,7 +1648,11 @@ static void arrange(PkWidgetSys *ws, PkWNode *n, float x, float y, float w, floa
             draw_brush(ws, &rb, n->color, &xf, x + tw * 0.5f, y + (h - bt) * 0.5f, w - tw, bt);
             draw_brush(ws, &rb, n->hover_col, &xf, x + tw * 0.5f + (w - 2.0f * tw) * p, y + (h - th) * 0.5f, tw, th);
         }
-        else if (n->kind == PKW_BUTTON) draw_brush(ws, &n->bstyle[(hover & 2) ? 3 : (hover & 1) ? 1 : 0], n->color, &xf, x, y, w, h);
+        else if (n->kind == PKW_BUTTON) {
+            const PkWBrush *bb = &n->bstyle[(hover & 2) ? 3 : (hover & 1) ? 1 : 0];
+            draw_brush(ws, bb, n->color, &xf, x, y, w, h);
+            draw_outline(ws, bb, &xf, x, y, w, h);
+        }
         else if (n->kind == PKW_TEXT) draw_text(ws, n, &xf, x, y, w, h, (hover & 1) && !(hover & 2));
     }
     if (vis) arrange_kids(ws, n, x, y, w, h, &xf, depth, hover);

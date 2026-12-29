@@ -43,7 +43,17 @@ typedef struct {
     int          pcm_cap, pcm_len, pcm_pos;   /* em amostras por canal */
     uint32_t     produced;     /* amostras por canal ja entregues */
     int          error;
+    const int16_t *mem;        /* som ja decodificado (pk_ueba_open_pcm): nada e lido nem decodificado */
 } PkUeba;
+
+/* Som inteiro decodificado, 16 bits intercalado (sons curtos repetidos muitas vezes por segundo) */
+typedef struct {
+    int16_t *data;
+    int      channels, rate;
+    uint32_t samples;          /* por canal */
+} PkPcm;
+int  pk_ueba_decode_all(PkIoStore *ios, const char *uasset_path, PkPcm *out);   /* 0 ok; liberar com free(out->data) */
+void pk_ueba_open_pcm(PkUeba *s, const PkPcm *p);                               /* p->data tem de durar mais que s */
 
 /* uasset_path: caminho do .uasset no IoStore (sem mount point). 0 ok, <0 erro. */
 int  pk_ueba_open(PkUeba *s, PkIoStore *ios, const char *uasset_path);

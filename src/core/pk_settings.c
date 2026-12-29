@@ -59,7 +59,7 @@ static const Item k_items[PK_SET_COUNT] = {
     [PK_SET_LANGUAGE]    = { NULL, 2, 0, PK_LANG_COUNT, { NULL }, 0, 0, 0, 1, 1 },
     [PK_SET_LOOK_SENS]   = { "Row_LookSensitivity", 0, 1, 0, { NULL }, 10, 100, 10, 10, 1 },
     [PK_SET_LOOK_INVERT] = { "Row_LookInvert", 0, 0, 2, { "SYS_05BTN_SET_038", "SYS_05BTN_SET_037" }, 0, 0, 0, 1, 1 },
-    [PK_SET_KEYBOARD]    = { "Row_KeyboardLayout", 0, 0, 4, { "SYS_05BTN_SET_071", "SYS_05BTN_SET_072", "SYS_05BTN_SET_073", "SYS_05BTN_SET_074" }, 0, 0, 0, 1, 0 },
+    [PK_SET_CURSOR]      = { "Row_KeyboardLayout", 0, 0, 2, { "SYS_05BTN_SET_038", "SYS_05BTN_SET_037" }, 0, 0, 0, 1, 1 },
     [PK_SET_SPECIAL_FX]  = { "Row_SpecialScreenEffect", 0, 0, 2, { "SYS_05BTN_SET_038", "SYS_05BTN_SET_037" }, 0, 0, 0, 1, 1 },
     [PK_SET_FOV]         = { "Row_SearchFieldOfView", 0, 1, 0, { NULL }, 70, 110, 5, 1, 1 },
     /* o original vai ate 130; ate 200 e escolha do port (pedido de jogadores) */
@@ -69,12 +69,12 @@ static const Item k_items[PK_SET_COUNT] = {
 /* ordem da coluna esquerda/direita de cada aba (arvore do WB_Setting) */
 static const int k_tab_rows[2][12] = {
     { PK_SET_RESOLUTION, PK_SET_FRAME_RATE, PK_SET_SPECIAL_FX, PK_SET_TEXT_SPEED,
-      PK_SET_LOOK_SENS, PK_SET_LOOK_INVERT, PK_SET_FOV, PK_SET_MOVE_SPEED, -1 },
+      PK_SET_LOOK_SENS, PK_SET_LOOK_INVERT, PK_SET_FOV, PK_SET_MOVE_SPEED, PK_SET_CURSOR, -1 },
     { PK_SET_VOL_MASTER, PK_SET_VOL_BGM, PK_SET_VOL_SE, PK_SET_VOL_VOICE, -1 },
 };
 
 /* linhas do PC sem funcao no Vita: escondidas do menu e sempre no padrao */
-static const int k_pc_only[] = { PK_SET_QUALITY, PK_SET_WINDOW_MODE, PK_SET_KEYBOARD };
+static const int k_pc_only[] = { PK_SET_QUALITY, PK_SET_WINDOW_MODE };
 #define N_PC_ONLY ((int)(sizeof(k_pc_only) / sizeof(k_pc_only[0])))
 
 void pk_settings_defaults(PkUserSettings *u)
@@ -89,7 +89,7 @@ void pk_settings_defaults(PkUserSettings *u)
     u->v[PK_SET_LANGUAGE] = PK_LANG_DEFAULT;
     u->v[PK_SET_LOOK_SENS] = 5;
     u->v[PK_SET_LOOK_INVERT] = 0;
-    u->v[PK_SET_KEYBOARD] = 0;       /* WASD = QWERTY */
+    u->v[PK_SET_CURSOR] = 0;
     u->v[PK_SET_SPECIAL_FX] = 1;
     u->v[PK_SET_FOV] = 80;
     u->v[PK_SET_MOVE_SPEED] = 100;
@@ -98,7 +98,7 @@ void pk_settings_defaults(PkUserSettings *u)
 /* "FrameLimit" e nao "FrameRate": enquanto a opcao nao fazia nada, o arquivo guardou valores que ninguem escolheu */
 static const char *const k_save_names[PK_SET_COUNT] = {
     "Quality", "WindowMode", "Resolution", "FrameLimit", "TextSpeed", "VolumeMaster", "VolumeBGM", "VolumeSE",
-    "VolumeVoice", "Language", "LookSensitivity", "LookInvert", "KeyboardLayout", "SpecialScreenEffect",
+    "VolumeVoice", "Language", "LookSensitivity", "LookInvert", "Cursor", "SpecialScreenEffect",
     "SearchFieldOfView", "SearchMoveSpeed"
 };
 
@@ -190,6 +190,12 @@ static void refresh_item(PkSettingsMenu *m, int item)
         set_text(m, pk_widget_find_in(r->kids[0], "ValueText"), t);
     }
 }
+
+/* nome da linha do cursor: texto do port (o jogo nao tem essa opcao), na ordem de k_cultures, so com letras das fontes convertidas */
+static const char *const k_cursor_name[PK_LANG_COUNT] = {
+    "Cursor", "カーソル", "光标", "遊標", "포인터", "Курсор", "Curseur", "Cursor", "Cursor", "Cursor", "Cursore", "Cursor", "Kursor",
+    "İmleç", "เคอร์เซอร์"
+};
 
 static void refresh_lang(PkSettingsMenu *m)
 {
@@ -297,13 +303,15 @@ int pk_settings_menu_open(PkSettingsMenu *m, PkSchema *s, PkIoStore *ios, const 
         if (r) r->vis = 1;   /* Collapsed */
     }
     for (int i = 0; i < PK_SET_COUNT; i++) refresh_item(m, i);
+    PkWNode *cr = row_node(m, PK_SET_CURSOR);
+    if (cr && cr->nkids) set_text(m, pk_widget_find_in(cr->kids[0], "NavText"), k_cursor_name[clamp_item(PK_SET_LANGUAGE, cur->v[PK_SET_LANGUAGE])]);
     refresh_lang(m);
     pk_glyph_set(&m->ws, pk_widget_find(&m->ws, "BackGuideGlyph"), PK_GLYPH_BACK);
     static int s_warned;
     if (!s_warned++) {
         ST_LOG("[UNIMPLEMENTED] configuracoes: "
                "lista suspensa BCS_SettingOptionList (o valor muda com esquerda/direita)");
-        ST_LOG("[SETTINGS] linhas so do PC escondidas: qualidade, modo de tela, teclado");
+        ST_LOG("[SETTINGS] linhas so do PC escondidas: qualidade, modo de tela (a do teclado virou a do cursor)");
     }
     set_tab(m, tab >= 0 && tab < 3 ? tab : 0);
     apply_hover(m);

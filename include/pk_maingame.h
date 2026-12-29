@@ -152,6 +152,7 @@ typedef struct {
     PkWidgetSys run_ws;
     int         has_run, run_closing, run_has_video, run_done;
     PkWNode    *run_img, *run_dlg, *run_skip;
+    int         run_focus;          /* 0 nada, 1 Pular, 2 Voltar */
     uint8_t     run_script;         /* a carta tem SkillScript */
     PkWAnim     run_an[3];                  /* 0 Fade, 1 Start, 2 Finish */
     uint8_t     run_ok[3], run_on[3];
@@ -256,7 +257,7 @@ typedef struct PkMainGame {
     float           hard_combo_mult[32];           /* FamSkillComboWeightMultipliers por SkillItemID */
     PkTrickState    tr, snap_tr;                   /* snap_*: estado antes da carta (Cancelar 0x144df96c0) */
     PkHandCard      snap_hand[PKM_MAX_HAND];
-    int             snap_nhand, snap_coins, snap_first, sel_hand;
+    int             snap_nhand, snap_coins, snap_first, snap_alcohol, sel_hand;
     uint32_t        snap_turn;
     /* progresso (BCS_PlayerProgressSubsystem) */
     int             coins, game_level, round_index, cleared_round, hard;

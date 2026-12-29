@@ -8,11 +8,15 @@
 
 #define PK_AUDIO_RATE   48000
 #define PK_AUDIO_GRAIN  1024
-#define PK_AUDIO_VOICES 19   /* 16 para tudo + PK_AUDIO_KEEP so para falas e trilhas */
+#define PK_AUDIO_VOICES 35   /* 32 (canais padrao da engine) + PK_AUDIO_KEEP so para falas e trilhas */
 #define PK_AUDIO_KEEP 3
+#define PK_AUDIO_DECODE 16   /* efeitos sonoros decodificados na hora ao mesmo tempo; os que estao na memoria nao contam */
 
 int  pk_audio_init(PkIoStore *ios);
 void pk_audio_shutdown(void);
+/* Decodifica o som inteiro para a memoria, em segundo plano; daqui em diante ele toca sem ler nem decodificar.
+ * So para sons curtos que se repetem muitas vezes por segundo (contagem do placar). Chamar antes de tocar. */
+void pk_audio_keep_pcm(const char *uasset_path);
 
 /* barramentos de volume do usuario (SC_Master/SC_BGM/SC_SE/SC_Voice do jogo): ganho final = voz x geral x barramento */
 enum { PK_AUDIO_BUS_MASTER = 0, PK_AUDIO_BUS_BGM, PK_AUDIO_BUS_SE, PK_AUDIO_BUS_VOICE, PK_AUDIO_BUS_COUNT };

@@ -734,7 +734,7 @@ int pk_chobi_load(PkChobiScript *sc, const PkSchema *s, PkIoStore *ios, const ch
             c->col[0] = bval(v, cnt, "ChromaKey", 0);
             c->f[0] = fval(v, cnt, "MaxWaitSeconds", 15.0f);
             /* PlaySkillMovie (ctor 0x144d81d30): video em chroma no WB_MainGame_RunSkill, sempre espera */
-            if (strstr(c->cls, "PlaySkillMovie")) { c->b[0] = 1; c->b[1] = 0; c->col[0] = 1; }
+            if (strstr(c->cls, "PlaySkillMovie")) { c->b[0] = 1; c->b[1] = 0; c->col[0] = 2; }
             break;
         case PKC_WAIT_FULLSCREEN: c->f[0] = fval(v, cnt, "MaxWaitSeconds", 15.0f); break;
         case PKC_CALL_FUNCTION: {

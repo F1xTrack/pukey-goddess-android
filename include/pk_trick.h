@@ -130,6 +130,8 @@ int  pkt_use_tick(struct PkMainGame *m, float dt);
 void pkt_cancel_open(struct PkMainGame *m);
 int  pkt_cancel_tick(struct PkMainGame *m, float dt);
 void pkt_cancel_close(struct PkMainGame *m);
+int  pkt_cancel_is_open(const struct PkMainGame *m);
+void pkt_cancel_focus(struct PkMainGame *m, int on);   /* destaque do botao Voltar */
 int  pkt_overuse(const struct PkMainGame *m);   /* TrickOveruse 0x144df0120 */
 void pkt_ui_free(struct PkMainGame *m);
 

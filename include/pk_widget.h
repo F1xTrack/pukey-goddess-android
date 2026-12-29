@@ -35,6 +35,7 @@ typedef struct {
     float       margin[4];      /* Margin (fracao da imagem) */
     float       uv[4];          /* regiao da textura (u0,v0,u1,v1); PaperSprite = sub-retangulo */
     uint8_t     has_uv;
+    float       ol_w, ol[4];    /* OutlineSettings: Width e Color (linear); so desenhado nos botoes sem textura (RoundedBox) */
 } PkWBrush;
 
 typedef struct PkWNode {

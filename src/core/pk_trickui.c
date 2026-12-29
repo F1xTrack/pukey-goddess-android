@@ -4,8 +4,9 @@
  *    quadro 0..5 ou >= 15. WB_CoinFlipResult: animacao "Start".
  *  - PlayCardUseAnim (exe 0x144d40310/0x144d40640/0x144d40bb0/0x144d42110), ~0,3 s: a carta usada estica, gira e some; as
  *    outras descem 120 e somem.
- *  - WB_Common_TrickCancelButton (DA_MainGameRule.TrickCancelButtonOffset = (-190,-170)); O ou toque cancela.
- *    APROXIMACAO: ancora e alinhamento no canto inferior direito (a funcao que o poe na tela nao foi lida). */
+ *  - WB_Common_TrickCancelButton: abre em toda carta usada (NotifyTrickUsed 0x144df2bb0 -> 0x144dfab40) e fica durante o copo e o
+ *    video. Ancora e alinhamento (1,1) (0x14694ef10), posicao = DA_MainGameRule.TrickCancelButtonOffset (-190,-170). E um
+ *    BCS_SkipButton com InputMode Back (+0x328 = 1): voltar age na hora (0x144e5a3e0); o Pular (InputMode Skip) pede foco e confirmar. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,15 @@ int pkt_cancel_tick(PkMainGame *m, float dt)
     if (!f || f->kind != 3 || !f->img || !m->in_tap) return 0;
     return m->in_tx >= f->img->ax && m->in_tx <= f->img->ax + f->img->aw && m->in_ty >= f->img->ay &&
            m->in_ty <= f->img->ay + f->img->ah;
+}
+
+int pkt_cancel_is_open(const PkMainGame *m) { return m->tr.fx && m->tr.fx->kind == 3; }
+
+void pkt_cancel_focus(PkMainGame *m, int on)
+{
+    if (!pkt_cancel_is_open(m) || !m->tr.fx->img || m->tr.fx->img->hovered == on) return;
+    m->tr.fx->img->hovered = (uint8_t)on;
+    pk_widget_layout(&m->tr.fx->ws, 220.0f, 60.0f);
 }
 
 void pkt_cancel_close(PkMainGame *m)

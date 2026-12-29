@@ -199,3 +199,25 @@ void pk_voicefx_run(PkVoiceFx *f, float *bus, int n)
         f->in_lp = f->damp_a = f->damp_b = 0.0f;
     }
 }
+
+void pk_limiter_run(float *gain, float *mix, int n)
+{
+    float pk = 0.0f, g = *gain;
+    for (int i = 0; i < 2 * n; i++) {
+        float a = mix[i] < 0.0f ? -mix[i] : mix[i];
+        if (a > pk) pk = a;
+    }
+    float want = pk > 1.0f ? 1.0f / pk : 1.0f;
+    if (g >= 1.0f && want >= 1.0f) return;
+    const float up = g + (float)n / (0.25f * 48000.0f);
+    if (want > up) want = up;
+    /* baixando: em 64 amostras (1,3 ms); subindo: no bloco inteiro */
+    const int m = want < g && n > 64 ? 64 : n;
+    const float d = (want - g) / (float)m;
+    for (int i = 0; i < n; i++) {
+        if (i < m) g += d;
+        mix[2 * i] *= g;
+        mix[2 * i + 1] *= g;
+    }
+    *gain = want;
+}

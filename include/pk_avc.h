@@ -26,6 +26,8 @@ float pk_avc_length(void);                                    /* duracao do clip
 int  pk_avc_frame(const void **buf, int *fresh);
 /* 1 = prende o quadro que esta na tela (o decodificador nao o reusa) e devolve a memoria dele; 0 = solta */
 const void *pk_avc_keep(int on);
+/* ms sem quadro nenhum do clipe pedido, contados do fim da leitura do arquivo (0 = ainda lendo ou ja saiu quadro) */
+unsigned pk_avc_wait_ms(void);
 int  pk_avc_index(void);   /* quadro do clipe pedido que esta na tela; -1 = nenhum ainda */
 
 #endif /* PK_AVC_INC */
