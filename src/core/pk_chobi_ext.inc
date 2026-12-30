@@ -228,7 +228,8 @@ static int local_start(PkChobi *c, const PkChobiCmd *k, const char *n)
         return !k->b[0];
     } else if (!strcmp(n, "HideDeathCall")) { pk_overlay_hide(o, PK_OV_DEATH, k->f[0]); return !k->b[0]; }
     else if (!strcmp(n, "PlayFullscreenFlipbook"))
-        return pk_overlay_flipbook(o, k->path, k->b[1], k->f[0], k->f[1], k->f[2], k->v[0]) != 0 || !k->b[0];
+        /* com Loop o comando nao espera, mesmo com Wait (0x144d80bf4: cmp [rbx+0xa9]); esperava os 10 s do MaxWait no Sino */
+        return pk_overlay_flipbook(o, k->path, k->b[1], k->f[0], k->f[1], k->f[2], k->v[0]) != 0 || !k->b[0] || k->b[1];
     else if (!strcmp(n, "StopFullscreenFlipbook")) { pk_overlay_hide(o, PK_OV_FLIP, k->f[0]); return !k->b[0]; }
     else if (!strcmp(n, "PlayFamTrickCutIn") || !strcmp(n, "PreloadFamTrickCutIn")) fam_cutin(c, o, n[1] == 'l');
     else if (!strcmp(n, "ShowNoise")) pk_overlay_noise(o, k->f[1], k->f[2], k->f[0]);

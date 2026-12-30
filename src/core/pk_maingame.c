@@ -3099,6 +3099,8 @@ static void drink_res_set_num(PkDrinkResultUi *u, int slot, PkWNode *num, int va
             else if (av >= 100) { lead->vis = VIS_VISIBLE; lead->brush.res = k_drink_num_tex[(av / 100) % 10]; lead->brush.res_kind = PKW_RES_TEXTURE; lead->brush.draw_as = 3; }
             else lead->vis = VIS_COLLAPSED;
         }
+        /* SetDigitImages 0x144e57380: dezena = -1 (Collapsed) quando |valor| < 10, senao Visibility 3 */
+        if (i10) i10->vis = av >= 10 ? VIS_HTI : VIS_COLLAPSED;
         if (i10) { i10->brush.res = k_drink_num_tex[(av / 10) % 10]; i10->brush.res_kind = PKW_RES_TEXTURE; i10->brush.draw_as = 3; }
         if (i11) { i11->brush.res = k_drink_num_tex[av % 10]; i11->brush.res_kind = PKW_RES_TEXTURE; i11->brush.draw_as = 3; }
     }

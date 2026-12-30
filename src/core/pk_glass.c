@@ -307,12 +307,6 @@ static void board_update(PkGlassSys *gs, float dt);
 static void shuffle_update(PkGlassSys *gs, float dt);
 static void shuffle_load(PkGlassSys *gs);
 
-static void lincol(const PkPropVal *v, float out[4])
-{
-    if (v && !v->zero && v->size >= 16)
-        for (int k = 0; k < 4; k++) out[k] = rdf(v->data + 4 * k);
-}
-
 int pk_glass_init(PkGlassSys *gs, PkIoStore *ios, PkSchema *s, const float handler[3], const float offset[3])
 {
     int rc = pk_glass_init_begin(gs, ios, s, handler, offset);
@@ -342,11 +336,6 @@ int pk_glass_init_begin(PkGlassSys *gs, PkIoStore *ios, PkSchema *s, const float
             char fp[160];
             if (f && pk_zen_import_package(&p.z, pk_prop_i32(f), fp, sizeof(fp)) == 0) flipbook_load(s, ios, fp, &gs->fb[k]);
         }
-        static const float one[4] = { 1, 1, 1, 1 };
-        memcpy(gs->col_minus, one, sizeof(one));
-        memcpy(gs->col_minus_focus, one, sizeof(one));
-        lincol(pk_uprops_find(v, cnt, " Minus Color"), gs->col_minus);   /* o nome da variavel comeca com espaco */
-        lincol(pk_uprops_find(v, cnt, "Minus Focus Color"), gs->col_minus_focus);
         break;
     }
     /* Default Color do BeginPlay (bytecode 2245) */
@@ -513,7 +502,8 @@ int pk_glass_add(PkGlassSys *gs, int drink_id, int placed_by)
     if (!di) GL_LOG("[GLASS] DrinkID %d sem DA_Drink (GetDrinkData nulo)", drink_id);
     float sign = (n & 1) ? 1.0f : -1.0f, k = (float)((n + 1) / 2);
     for (int c = 0; c < 3; c++) g->pos[c] = gs->handler[c] + (n > 0 ? sign * k * gs->offset[c] : 0.0f);
-    memcpy(g->color, g->alcohol < 0 ? gs->col_minus : gs->col_default, sizeof(g->color));
+    /* bytecode 2297: o seletor do ' Minus Color' e a constante falsa, e no foco (1428) tambem; a cor azul nunca e usada */
+    memcpy(g->color, gs->col_default, sizeof(g->color));
     g->wob_t = frand(0.0f, 2.0f);
     g->wob_rate = frand(0.3f, 0.8f);
     g->slide_t = -1.0f;

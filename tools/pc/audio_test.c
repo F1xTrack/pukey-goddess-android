@@ -93,24 +93,28 @@ int main(int argc, char **argv)
         }
         printf("[MEM] 18 sons, %u KB\n", (unsigned)(bytes >> 10));
     }
-    {   /* limitador: calado abaixo do maximo, sem passar dele nem dar degrau acima */
+    {   /* limitador: igual (so atrasado) abaixo do maximo; acima, sem passar dele e sem degrau no volume */
         static float s[2048];
-        float g = 1.0f, top = 0.0f, step = 0.0f, last = 0.0f;
+        static PkLimiter lm;
+        float top = 0.0f, step = 0.0f, last = 1.0f;
         int touched = 0;
-        for (int k = 0; k < 60; k++) {
-            float amp = k < 10 ? 0.9f : k < 20 ? 1.6f : 0.5f;
-            for (int i = 0; i < 1024; i++) s[2 * i] = s[2 * i + 1] = amp * sinf((float)(k * 1024 + i) * 0.03f);
-            pk_limiter_run(&g, s, 1024);
+        for (int k = 0; k < 120; k++) {
             for (int i = 0; i < 1024; i++) {
-                float w = amp * sinf((float)(k * 1024 + i) * 0.03f);
-                if (k < 10 && s[2 * i] != w) touched++;
-                if (k > 10 && fabsf(s[2 * i]) > top) top = fabsf(s[2 * i]);
-                if (i && fabsf(s[2 * i] - last) > step) step = fabsf(s[2 * i] - last);
-                last = s[2 * i];
+                const int t = k * 1024 + i;
+                s[2 * i] = s[2 * i + 1] = (t < 10000 ? 0.9f : t < 20000 ? 2.6f : 0.5f) * sinf((float)t * 0.03f);
+            }
+            pk_limiter_run(&lm, s, 1024);
+            for (int i = 0; i < 1024; i++) {
+                const int t = k * 1024 + i - PK_LIM_DELAY;
+                if (t < 0) { if (s[2 * i] != 0.0f) touched++; continue; }
+                const float w = (t < 10000 ? 0.9f : t < 20000 ? 2.6f : 0.5f) * sinf((float)t * 0.03f);
+                if (t < 10000 - PK_LIM_DELAY - 64 && s[2 * i] != w) touched++;
+                if (fabsf(s[2 * i]) > top) top = fabsf(s[2 * i]);
+                if (fabsf(w) > 0.1f) { const float g = s[2 * i] / w; if (fabsf(g - last) > step) step = fabsf(g - last); last = g; }
             }
         }
-        printf("[LIM] mexeu abaixo do maximo %d, topo %.4f, maior degrau %.4f, ganho final %.3f\n", touched, (double)top, (double)step, (double)g);
-        if (touched || top > 1.0001f || step > 0.06f || g != 1.0f) bad++;
+        printf("[LIM] mexeu abaixo do maximo %d, topo %.4f, maior mudanca de volume %.5f, ganho final %.3f\n", touched, (double)top, (double)step, (double)lm.g);
+        if (touched || top > 1.0f || step > 0.04f || lm.g != 1.0f) bad++;
     }
     printf("%d falha(s)\n", bad);
     return bad != 0;

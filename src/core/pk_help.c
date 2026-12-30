@@ -242,6 +242,10 @@ int pk_help_tick(PkHelp *h, PkMainGame *m, PkHud *hud, PkChobi *c, float dt, int
         set_focus(h, m, c, f);
         return 1;
     }
+    if (tap) {   /* toque fora dos "?": tira o foco e segue para o botao que foi tocado (antes era engolido) */
+        set_focus(h, m, c, -1);
+        return 0;
+    }
     const PkWNode *n = h->node[h->focus];
     if (dir) {
         int f = neighbor(h, n->ax + n->aw * 0.5f, n->ay + n->ah * 0.5f, dir, h->focus);
@@ -249,5 +253,5 @@ int pk_help_tick(PkHelp *h, PkMainGame *m, PkHud *hud, PkChobi *c, float dt, int
         else if (dir == 2) set_focus(h, m, c, -1);
     } else if (cancel) set_focus(h, m, c, -1);
     else if (ok) open_help(h, m, c, h->focus);
-    return dir || cancel || ok || tap;
+    return dir || cancel || ok;
 }

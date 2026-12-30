@@ -21,8 +21,14 @@ int  pk_voicefx_busy(const PkVoiceFx *f);
 /* bus: n amostras estereo intercaladas so com as vozes; sai o seco + efeito no lugar */
 void pk_voicefx_run(PkVoiceFx *f, float *bus, int n);
 
-/* Limitador da saida (escolha do port): n amostras estereo. So age quando a soma dos sons passa do maximo: baixa o volume do bloco em vez de
- * cortar a onda (o corte seco e um estalo) e volta aos poucos (0,25 s). *gain comeca em 1. Abaixo do maximo nao muda nada. */
-void pk_limiter_run(float *gain, float *mix, int n);
+/* limitador da saida (escolha do port): atrasa o som PK_LIM_DELAY amostras (5,3 ms) para baixar o volume antes do pico, segura
+ * 0,15 s e sobe em 0,5 s. Abaixo do maximo o som sai igual. n multiplo de 64, no maximo 1024. */
+#define PK_LIM_DELAY 256
+typedef struct {
+    float buf[PK_LIM_DELAY * 2], need[PK_LIM_DELAY / 64 + 1];   /* som atrasado; ganho que cada pedaco de 64 atrasado aceita */
+    float g;
+    int   hold, init;
+} PkLimiter;
+void pk_limiter_run(PkLimiter *l, float *mix, int n);
 
 #endif

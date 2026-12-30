@@ -104,7 +104,7 @@ typedef struct {
     PkCurve     ring_c[2];              /* Timeline_1 (acende) e Timeline_2 (apaga) do NS_Glass */
     float       ring_len[2], ring_rot;
     float       handler[3], offset[3];  /* BP_GrassPlacementHandler: posicao, SpawnLocationOffset */
-    float       col_default[4], col_minus[4], col_minus_focus[4];
+    float       col_default[4];
     PkGlass     g[PKG_MAX];
     int         n;
     int         waiting;                /* WaitSelectGlass ativo */

@@ -338,7 +338,7 @@ typedef struct {
     int            voice;
     /* efeitos globais */
     float          fade, fade_from, fade_to, fade_t, fade_dur;   /* preto 0..1 */
-    float          bgm, bgm_from, bgm_to, bgm_t, bgm_dur;        /* multiplicador da BGM (SetBGMVolume) */
+    float          bgm, bgm_from, bgm_to, bgm_t, bgm_dur; int bgm_own;        /* multiplicador da BGM (SetBGMVolume) */
     /* BGM tocada pelo script (PlayBGM/StopBGM): faixa atual + a que sai em fade */
     PkChobiBgm     bgm_cur, bgm_old;
     float          bgm_base;    /* volume base da BGM do host (multiplica tudo) */

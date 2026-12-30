@@ -3104,7 +3104,13 @@ static void tour_probe(PkChobi *c, PkWidgetSys *shared, PkGameMenu *gm, int menu
             pk_save_delete(TOUR_SAVE);
         }
     }
+    if (!(s_seen & 256) && c->msg && c->msg->t > 0.8f && g_sw.won && g_sw.search_phase) {   /* "You sense the presence of souls..." */
+        s_seen |= 256;
+        pk_logf("[TESTE] aviso das almas na tela");
+        s_next = 0.0f;   /* foto agora */
+    }
     if (g_tour.t >= s_next) {
+        if (s_next <= 0.0f) s_next = g_tour.t;
         s_next += sg->flags || sg->script ? 20.0f : 45.0f;
         tour_photo(s_shot++);
         g_tour.prev = 0;      /* a foto nao conta como travada */
@@ -4146,7 +4152,7 @@ int main(void) {
                                               : cu ? pk_widget_hit(&cu->ws, "StatusCheckButton", tap_x, tap_y)
                                               : g_sw.hud && g_sw.hud->ok && pk_widget_hit(&g_sw.hud->ws, "StatusCheckButton", tap_x, tap_y));
                     int dbg = g_debug_diff == 7 && md && !(s_dbg >> md & 1) && (md == PK_CHECK_HAND ? hand_t > 3.0f : menu_can_t > 1.0f);
-                    if (md && (hit || dbg || (pressed & SCE_CTRL_TRIANGLE)) &&
+                    if (md && !pk_chobi_modal_open(chobi) && (hit || dbg || (pressed & SCE_CTRL_TRIANGLE)) &&
                         (md != PK_CHECK_HAND || pk_maingame_hand_check(g_sw.mg, 1) == 0)) {
                         s_dbg |= 1 << md;
                         if (pk_check_open(ck, md, &schema, &ios, &text, &ui_host) != 0 && md == PK_CHECK_HAND) pk_maingame_hand_check(g_sw.mg, 0);
@@ -4184,7 +4190,9 @@ int main(void) {
             }
             if (!menu_open && !to_title) {
                 int nx = (pressed & SCE_CTRL_CROSS) || tap;
-                if (g_debug_diff == 7 && frame % 180 == 179 && !chobi->tips && !(chobi->list && chobi->list->age < 10 * 60)) nx = 1;   /* diagnostico: "proxima" a cada 3 s */
+                static int s_fxhold;   /* so no diagnostico: deixa as particulas subirem ~8 s antes de avancar a fala */
+                s_fxhold = g_sw.part.e[0].on ? s_fxhold + 1 : 0;
+                if (g_debug_diff == 7 && frame % 180 == 179 && !(s_fxhold > 0 && s_fxhold < 480) && !chobi->tips && !(chobi->list && chobi->list->age < 10 * 60)) nx = 1;   /* diagnostico: "proxima" a cada 3 s */
                 int cdir = (pressed & SCE_CTRL_UP) ? 1 : (pressed & SCE_CTRL_DOWN) ? 2 : (pressed & SCE_CTRL_LEFT) ? 3
                          : (pressed & SCE_CTRL_RIGHT) ? 4 : 0;
                 if (g_debug_diff == 7 && chobi->choice && chobi->choice->ext) {
@@ -4240,7 +4248,8 @@ int main(void) {
                         pressed &= ~(unsigned)(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
                     }
                 }
-                if (g_sw.glass && g_sw.glass->waiting) {
+                const int modal = pk_chobi_modal_open(chobi);   /* ajuda aberta: cartas e copos nao recebem a entrada */
+                if (g_sw.glass && g_sw.glass->waiting && !modal) {
                     /* WaitSelectGlass: esquerda/direita troca o copo focado, X escolhe (o X nao vai para o script) */
                     int gdir = cdir == 3 ? -1 : cdir == 4 ? 1 : 0, gok = (pressed & SCE_CTRL_CROSS) != 0;
                     if (g_debug_diff == 7 && !g_debug_menu) {
@@ -4285,9 +4294,13 @@ int main(void) {
                     } else if (g_debug_diff == 7 && g_sw.mg->trick && g_sw.mg->trick->has_ws && !g_sw.mg->trick->view &&
                                !g_sw.mg->trick->hand_pressed) {
                         static int s_tk;
+                        static int s_hlp;   /* +ajuda: espera a ajuda abrir; com ela aberta aperta X e direita o tempo todo (nada pode mudar) */
                         s_tk++;
                         PkMainGame *tm = g_sw.mg;
-                        if (g_debug_cards[0] && tm->trick->focus < tm->nhand) {   /* usa cada carta que puder */
+                        if (g_debug_help && (modal || !s_hlp)) {
+                            s_tk = 0;
+                            if (modal) { s_hlp = tok = 1; tdir = 4; }
+                        } else if (g_debug_cards[0] && tm->trick->focus < tm->nhand) {   /* usa cada carta que puder */
                             if (s_tk % 150 == 149) {
                                 if (pk_maingame_can_use(tm, tm->trick->focus, NULL)) { tok = 1; s_tk = 0; }
                                 else tdir = 4;
@@ -4297,9 +4310,12 @@ int main(void) {
                             else { tok = 1; s_tk = 0; }
                         }
                     }
-                    pk_maingame_input(g_sw.mg, tdir, tok, tcancel, tap, tap_x, tap_y);
-                    cdir = 0;
-                    if (!chobi->waiting_next) nx = 0;
+                    if (modal) pk_maingame_input(g_sw.mg, 0, 0, 0, 0, 0.0f, 0.0f);
+                    else {
+                        pk_maingame_input(g_sw.mg, tdir, tok, tcancel, tap, tap_x, tap_y);
+                        cdir = 0;
+                        if (!chobi->waiting_next) nx = 0;
+                    }
                 }
                 if (g_debug_diff == 7 && (chobi->tips || (chobi->list && chobi->list->age < 10 * 60))) {
                     /* diagnostico: lista de recados (3 s parada, direita, baixo, abre, fecha com O) e o '?' do banco */
@@ -4791,13 +4807,14 @@ int main(void) {
         }
         PK_AT("interface");
         pk_hitch_mark(PK_HP_WORLD);
+        /* o placar e um WidgetComponent da cena: o StartCameraFade escurece os numeros junto (antes ficavam acesos no preto) */
+        draw_board_ui(&g_sw, m, fov);
         /* fade de camera (abaixo da UI), fala (WB_SharedDialogue) e quadrinhos (WB_ComicEvent) */
         if (chobi->fade > 0.0f) {
             pk_ui_begin();
             pk_ui_rect(0, 0, 960, 544, (uint32_t)((chobi->fade > 1.0f ? 1.0f : chobi->fade) * 255.0f));
             pk_ui_end();
         }
-        draw_board_ui(&g_sw, m, fov);
         draw_world_ui(menu_open ? NULL : shared_ui, chobi, g_sw.hud, g_sw.mg, comic_movie ? &vf : NULL, skill_movie ? &vf : NULL);
         if (g_sw.it && g_sw.it->ui_ok && !menu_open) pk_uiw_draw(&g_sw.it->ws, 0, 0, 0);
         s_full_on = full_movie && vf.tex && s_full_gen == g_sw.full_gen ? g_sw.full_gen : -1;

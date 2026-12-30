@@ -57,7 +57,7 @@ typedef struct {
 #define MAX_KEEP 20
 static struct { char path[256]; PkPcm pcm; volatile int ok; int seen; } g_keep[MAX_KEEP];
 static volatile int         g_nkeep;
-static float                g_limit = 1.0f;
+static PkLimiter            g_limit;
 
 static PkIoStore           *g_ios;
 static Voice                g_voices[PK_AUDIO_VOICES];
@@ -83,6 +83,7 @@ static Voice *find_voice(int id)
 }
 
 /* Proxima amostra (estereo) da fonte; 0 se acabou. */
+#define END_FADE 240
 static int fetch(Voice *v, float o[2])
 {
     if (v->buf_pos >= v->buf_len) {
@@ -100,6 +101,15 @@ static int fetch(Voice *v, float o[2])
     const float *p = v->buf + (size_t)v->buf_pos * v->s.channels;
     o[0] = p[0];
     o[1] = v->s.channels > 1 ? p[1] : p[0];
+    /* alguns sons acabam cortados (Baccuhs_NumberDown_*: ate 0,09 na ultima amostra) e estalavam no fim: desce em 5 ms */
+    if (!v->s.loop) {
+        const int left = (int)v->s.total_samples - (int)v->s.produced + v->buf_len - v->buf_pos - 1;
+        if (left < END_FADE && v->s.total_samples > END_FADE) {
+            const float k = left > 0 ? (float)left * (1.0f / END_FADE) : 0.0f;
+            o[0] *= k;
+            o[1] *= k;
+        }
+    }
     v->buf_pos++;
     return 1;
 }

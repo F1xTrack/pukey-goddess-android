@@ -76,6 +76,7 @@ static const Item k_item[] = {
     { "Voltar na carta de truque", 1, 0, "[MAIN] truque cancelado", NULL, NULL },
     { "Pular no video da compra", 1, 0, "[SEARCH] video da compra: Pular", NULL, "[SEARCH] botao Pular do video nao carregou" },
     { "video da carta de truque", 1, 0, "[VIDEO] carta:", "quadros", NULL },
+    { "aviso das almas depois da vitoria", 0, 0, "[TESTE] aviso das almas na tela", NULL, "[CHOBI] WB_MessageBlackBelt nao carregou" },
     { "descarte de cartas", 0, 0, "[MAIN] descarte de", NULL, "[MAIN] descarte sem tela" },
     { "Ver mao", 0, 0, "[CHECK] Ver mao aberto", NULL, "[CHECK] Ver mao nao carregou" },
     { "lista de recados", 0, 0, "[DICAS] WB_TipsList:", NULL, "[DICAS] WB_TipsList nao carregou" },

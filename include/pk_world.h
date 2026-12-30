@@ -73,7 +73,7 @@ typedef struct PkWorldQuad {
 /* esconde/mostra as malhas de um nivel perto de um ponto (5 cm); retorna quantas */
 int      pk_world_hide_mesh_at(PkWorld *w, const PkScene *sc, const char *level, const char *mesh, const float pos[3], int hidden);
 /* particulas aditivas viradas para a camera, num desenho so; o vetor precisa durar ate o pk_world_draw */
-#define PK_WORLD_POINTS 112
+#define PK_WORLD_POINTS 560
 void     pk_world_set_points(PkWorld *w, const PkFxPoint *p, int n);
 /* n-esima malha (caminho contem 'mesh'; NULL = todas) de um ator, matriz atual e chave propria de "nao desenhar"
  * (independente do hidden do ator) */

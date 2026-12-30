@@ -200,24 +200,54 @@ void pk_voicefx_run(PkVoiceFx *f, float *bus, int n)
     }
 }
 
-void pk_limiter_run(float *gain, float *mix, int n)
+void pk_limiter_run(PkLimiter *l, float *mix, int n)
 {
-    float pk = 0.0f, g = *gain;
-    for (int i = 0; i < 2 * n; i++) {
-        float a = mix[i] < 0.0f ? -mix[i] : mix[i];
-        if (a > pk) pk = a;
+    enum { S = 64, Q = PK_LIM_DELAY / 64 };
+    static float tmp[PK_LIM_DELAY * 2];
+    if (!l->init) {
+        memset(l, 0, sizeof(*l));
+        for (int i = 0; i <= Q; i++) l->need[i] = 1.0f;
+        l->g = 1.0f;
+        l->init = 1;
     }
-    float want = pk > 1.0f ? 1.0f / pk : 1.0f;
-    if (g >= 1.0f && want >= 1.0f) return;
-    const float up = g + (float)n / (0.25f * 48000.0f);
-    if (want > up) want = up;
-    /* baixando: em 64 amostras (1,3 ms); subindo: no bloco inteiro */
-    const int m = want < g && n > 64 ? 64 : n;
-    const float d = (want - g) / (float)m;
-    for (int i = 0; i < n; i++) {
-        if (i < m) g += d;
-        mix[2 * i] *= g;
-        mix[2 * i + 1] *= g;
+    /* atraso: os ultimos PK_LIM_DELAY quadros ficam para o proximo grao */
+    memcpy(tmp, mix + 2 * (n - PK_LIM_DELAY), sizeof(tmp));
+    memmove(mix + 2 * PK_LIM_DELAY, mix, sizeof(float) * 2 * (size_t)(n - PK_LIM_DELAY));
+    memcpy(mix, l->buf, sizeof(l->buf));
+    memcpy(l->buf, tmp, sizeof(tmp));
+    for (int k = 0; k < n / S; k++) {
+        /* need[0..Q-1] = pedacos k..k+Q-1 da saida; o que acabou de entrar no atraso e o k + Q */
+        const float *in = k + Q < n / S ? mix + 2 * S * (k + Q) : l->buf + 2 * S * (k + Q - n / S);
+        float pk = 0.0f, g = l->g, to;
+        for (int i = 0; i < 2 * S; i++) {
+            const float a = in[i] < 0.0f ? -in[i] : in[i];
+            if (a > pk) pk = a;
+        }
+        l->need[Q] = pk > 0.999f ? 0.999f / pk : 1.0f;
+        to = 1.0f;
+        for (int j = 0; j <= Q; j++) if (l->need[j] < to) to = l->need[j];
+        if (to < g) {
+            /* desce em linha reta ate cada pedaco que vem: chega antes do pico */
+            to = g;
+            for (int j = 0; j <= Q; j++) {
+                const float w = g + (l->need[j] - g) / (float)(j > 1 ? j : 1);
+                if (w < to) to = w;
+            }
+            l->hold = 48000 * 15 / 100 / S;
+        } else if (l->hold > 0) {
+            l->hold--;
+            to = g;
+        } else to = g + (float)S / 24000.0f < to ? g + (float)S / 24000.0f : to;
+        if (g < 1.0f || to < 1.0f) {
+            const float d = (to - g) / (float)S;
+            float *o = mix + 2 * S * k;
+            for (int i = 0; i < S; i++) {
+                g += d;
+                o[2 * i] *= g;
+                o[2 * i + 1] *= g;
+            }
+            l->g = to;
+        }
+        memmove(l->need, l->need + 1, sizeof(float) * Q);
     }
-    *gain = want;
 }

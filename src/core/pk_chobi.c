@@ -2635,8 +2635,23 @@ void pk_chobi_say_end(PkChobi *c)
     dialogue_set(c, "");
 }
 
+/* fim do script que mudou o volume da trilha: volta a 1 no mesmo tempo da ultima mudanca. SetBGMVolume::Execute 0x144d653e0
+ * registra o script como dono (0x144d65070); no fim dele 0x144d652d0 chama ResetBGMVolume 0x144d4f6a0 com a duracao +0x160.
+ * Sem isto a musica sumia depois do empate (CS_Battle_Draw termina com volume 0). */
+static void bgm_volume_release(PkChobi *c)
+{
+    if (!c->bgm_own) return;
+    c->bgm_own = 0;
+    c->bgm_from = c->bgm;
+    c->bgm_to = 1.0f;
+    c->bgm_t = 0.0f;
+    if (c->bgm_dur <= 0.0f) c->bgm = 1.0f;
+    CH_LOG("[CHOBI] volume da trilha volta a 1 em %.1f s", (double)c->bgm_dur);
+}
+
 static void abort_main(PkChobi *c)
 {
+    bgm_volume_release(c);
     if (c->running) CH_LOG("[CHOBI] %s interrompido", c->name);
     c->running = c->skipping = c->no_skip = c->cfm_skip = 0;
     c->script_t = c->lock_t = 0.0f;
@@ -3002,6 +3017,7 @@ static int start(PkChobi *c, int si, int i)
         c->bgm_t = 0.0f;
         c->bgm_dur = k->f[1];
         if (k->f[1] <= 0.0f) c->bgm = k->f[0];
+        c->bgm_own = c->par_step ? 0 : 1;
         return !k->b[0] || k->f[1] <= 0.0f;
     case PKC_PLAY_BGM:
         c->bgm_evt = k->b[0] ? 2 : 1;   /* 1 = termina com o script (sem bKeepAfterScriptEnd) */
@@ -3488,6 +3504,7 @@ int pk_chobi_update(PkChobi *c, float dt, int next)
         if (run_step(c, dt, next)) {
             CH_LOG("[CHOBI] %s terminou", c->name);
             c->running = 0;
+            bgm_volume_release(c);
             if (c->bgm_evt == 1) bgm_evt_end(c, 1.0f);
         }
     }
