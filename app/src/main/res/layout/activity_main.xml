@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.nativeruntimetest.TouchRouterLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/touch_router"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.nativeruntimetest.TouchGLSurfaceView
+        android:id="@+id/gl_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="true"
+        android:contentDescription="@string/gl_surface_description" />
+
+    <com.nativeruntimetest.GamepadOverlayView
+        android:id="@+id/gamepad_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/gamepad_overlay_description"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/start_panel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="12dp"
+        android:background="@drawable/panel_bg"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <Button
+            android:id="@+id/pick_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/choose_folder" />
+
+        <TextView
+            android:id="@+id/status_view"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:maxWidth="460dp"
+            android:text="@string/status_no_data"
+            android:textColor="#FFE6ECF5"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/touch_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:maxWidth="460dp"
+            android:text="@string/touch_hint"
+            android:textColor="#FF9FB3C8"
+            android:textSize="12sp" />
+    </LinearLayout>
+</com.nativeruntimetest.TouchRouterLayout>

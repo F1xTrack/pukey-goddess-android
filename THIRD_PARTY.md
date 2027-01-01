@@ -1,44 +1,32 @@
-# Third-party code
+# Third-party notices
 
-The port is distributed under the **GNU GPL, version 3 or later** ([LICENSE](LICENSE)). The reason is ooz: `kraken.cpp` is GPL-3+ and is part of
-the same executable, so the whole must be GPL-3 compatible.
+## Upstream and corresponding source
 
-## In this repository
+The Android port is based on [Jenova776/pukey-goddess-vita at `363415f6fb0090e865e8eb30593229742457296f`](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f). The combined port is distributed under [GNU GPL 3.0](LICENSE); individual components retain their notices and license terms.
 
-| Component | Where | License stated in the file itself | Use |
-| --- | --- | --- | --- |
-| ooz (powzix), commit `05038060` | `third_party/ooz/kraken.cpp`; `src/ooz/kraken_port.cpp` is generated from it by `tools/ooz_port.py` | "GNU General Public License (...) either version 3 of the License, or (at your option) any later version", Copyright (C) 2016, Powzix | Oodle decompression on the Vita and the PC |
-| FFmpeg, `libavcodec/binkaudio.c` | `src/core/pk_binka.c`, `include/pk_binka.h` (derived, modified) | LGPL 2.1 or later, Copyright (c) 2007-2011 Peter Ross; Copyright (c) 2009 Daniel Verkamp | Bink Audio decoder |
-| stb_truetype 1.28 (Sean Barrett) | `third_party/stb/stb_truetype.h` | MIT or public domain, your choice, Copyright (c) 2017 Sean Barrett | fonts |
-| bcdec 0.985 (Sergii Kudlai), commit `80859ed3` | `third_party/bcdec/bcdec.h` | MIT or Unlicense, your choice, Copyright (c) 2022 Sergii Kudlai | BC7/BC5/BC6H, PC converter only |
+For GPL-3.0 §6, the full corresponding source and build scripts for the Android APK are available in this repository at the branch/tag matching the release. They include the Java and native sources, vendored code, Gradle wrapper/build files and CMake files. See [Build from source](README.md#build-from-source).
 
-The ooz repository has no license file; the header of `kraken.cpp` applies. `bitknit.cpp` and `lzna.cpp`, which have no license header, are
-**neither used nor included**.
+## Android ARM64 APK
 
-## Linked into the executable, not included here
-
-| Library | License | Source of the information |
+| Component | How it is used | License / attribution |
 | --- | --- | --- |
-| vitaGL, vitaShaRK (Rinnegatamante) | LGPL 3 or later ([text](licenses/LGPL-3.0.txt)) | `vitaGL.h` and `vitashark.h` headers |
-| math-neon (Lachlan Tychsen-Smith) | MIT | `math_neon.h` header |
-| SceShaccCgExt (bythos14) | LGPL 2.1 ([text](licenses/LGPL-2.1.txt)) | project page on GitHub |
-| taiHEN (stub) | MIT | project page on GitHub |
-| newlib, libgcc/libstdc++, VitaSDK stubs | those of VitaSDK | not checked one by one |
+| [ooz](app/src/main/cpp/third_party/ooz), based on Powzix’s `kraken.cpp` (commit `05038060`) | Compiled into the native library for Oodle decompression | GPL-3.0-or-later; Copyright (C) 2016, Powzix. `bitknit.cpp` and `lzna.cpp` are not included. |
+| [Bink Audio decoder](app/src/main/cpp/third_party/binkaudio), derived from FFmpeg’s `libavcodec/binkaudio.c` | Modified decoder compiled into the native library; not a linked copy of FFmpeg | LGPL-2.1-or-later upstream, used here under GPL-3.0; Copyright (c) 2007–2011 Peter Ross and (c) 2009 Daniel Verkamp. |
+| [stb_truetype 1.28](app/src/main/cpp/third_party/stb/stb_truetype.h) | Font rasterizer compiled into the native library | MIT or public domain; Copyright (c) 2017 Sean Barrett. |
+| Android NDK `GLESv3`, `AAudio` | Linked Android system libraries for OpenGL ES and audio output | Android platform/NDK terms; not bundled as third-party libraries. |
+| Android EGL and `MediaCodec` | Android framework APIs, including `EGL14` and `MediaCodec` in the Java video player; no native EGL or MediaCodec library bundled | Supplied by Android. |
 
-PC only, not in this repository: FFmpeg, fontTools, Pillow, HarfBuzz, MSYS2. The ready-to-use converter ZIP does include Python, fontTools, FFmpeg and
-HarfBuzz; see `app/licenses/SOURCES.txt` in it.
+## Vita and PC conversion only
 
-## Compatibility
+These dependencies are **not included in the Android APK**. See the [upstream notices](https://github.com/Jenova776/pukey-goddess-vita/blob/363415f6fb0090e865e8eb30593229742457296f/THIRD_PARTY.md) for their original use and license details.
 
-- MIT, public domain, LGPL 2.1+ and LGPL 3+ can be combined with GPL 3. No incompatibility was found among these components.
-- SceShaccCgExt: its page says "LGPL-2.1" without stating whether "or later" applies. Section 3 of LGPL 2.1 allows converting a copy to the GPL
-  (version 2 or newer), which covers both cases.
-- **Uncertainty**: at run time the port loads `libshacccg.suprx`, a proprietary Sony module that is **not** distributed here. Whether it counts
-  as a GPL 3 "System Library" is a matter of interpretation; other GPL programs that use vitaGL are in the same situation.
-- Anyone distributing a prebuilt VPK must also offer the corresponding source code (GPL 3, section 6): publish the VPK next to the tag with the
-  code that produced it.
+| Where used | Components |
+| --- | --- |
+| Upstream PS Vita port | vitaGL, vitaShaRK, math-neon, SceShaccCgExt, taiHEN, and VitaSDK toolchain/runtime components. |
+| Upstream PC converter | `bcdec` 0.985 (Sergii Kudlai, MIT or Unlicense; its header is kept in source, not compiled into the Android APK), FFmpeg, Pillow, HarfBuzz, fontTools, and MSYS2. |
 
 ## Original game
 
-PUKEY GODDESS SHOT TRICK, its names, characters, art, sounds and texts belong to their owners and are not covered by the license above. The only
-game images here are the cover, the icon, the LiveArea screens and a few screenshots (`docs/img/`, `docs/screenshots/`, `sce_sys/`). The port reads the files from each person's own copy.
+**PUKEY GODDESS SHOT TRICK** and its original content are not covered by the port’s GPL-3.0 license. The launcher icon comes from upstream `Jenova776/pukey-goddess-vita`, [`docs/img/icon.png` at `363415f6fb0090e865e8eb30593229742457296f`](https://github.com/Jenova776/pukey-goddess-vita/blob/363415f6fb0090e865e8eb30593229742457296f/docs/img/icon.png), belongs to Alliance Arts Inc., and is **not licensed under GPL-3.0**.
+
+Apart from that launcher icon, original game assets, audio, text and data are not included in the repository or APK. Players supply the data from their own legal copy.

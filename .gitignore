@@ -1,27 +1,80 @@
-/build/
-/build_pc/
-/data_out/
-/copy_to_vita/
-/w/
-/.pylib/
-/local.env
-__pycache__/
-# no game or Sony files in this repository
-*.pak
-*.utoc
-*.ucas
-*.uasset
-*.ubulk
-*.umap
-*.ufont
-*.pktx
-*.trp
-*.TRP
-*.mp4
-*.bin
-*.dat
-*.suprx
-*.exe
-*.vpk
+# Gradle
+.gradle/
+build/
+build/keys/
+.cxx/
+
+# Локальные настройки/секреты IDE
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# Логи и временные файлы
 *.log
-/.gerado-por-make_release
+*.tmp
+*.temp
+.DS_Store
+Thumbs.db
+
+# Дистрибутивы/артефакты сборки
+dist/
+*.apk
+*.aab
+*.ap_
+*.dex
+!gradle/wrapper/gradle-wrapper.jar
+
+# Приватные данные, ключи, подписи, секреты
+*.key
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.crt
+*.cer
+*.der
+*.p8
+*.p7b
+*.p7s
+*.sig
+*.signature
+*.asc
+secrets/
+secret/
+credentials/
+.env
+.env.*
+*.secret
+*.private
+*.token
+*.password
+
+# Локальные БД памяти (NeuroBit и др.)
+mem-*.nbmem*
+*.nbmem
+
+# Локальные отчёты/скриншоты (по умолчанию)
+analysis/
+
+# Игровые материалы и пользовательские данные
+Paks/
+conv/
+*.pak
+*.ucas
+*.utoc
+*.uasset
+*.sav
+GameData/
+save.dat
+saves/
+Saves/
+Saved/
+SaveGames/
+userdata/
+user_data/
+UserData/
+/vr/

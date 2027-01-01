@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PUKEY GODDESS SHOT TRICK</string>
+    <string name="choose_folder">Выбрать папку с данными</string>
+    <string name="touch_hint">Данные ещё не импортированы. Показана тестовая сцена: коснитесь экрана.</string>
+    <string name="status_no_data">Выберите папку PukeyData с папками Paks и conv.</string>
+    <string name="status_cancelled">Выбор папки отменён.</string>
+    <string name="status_picker_unavailable">Системный выбор папок недоступен на этом устройстве.</string>
+    <string name="status_storage_unavailable">Хранилище приложения недоступно.</string>
+    <string name="status_data_root_failed">Не удалось задать каталог данных для движка.</string>
+    <string name="status_import_started">Импорт данных: подготовка…</string>
+    <string name="status_import_progress">Импорт: %1$d / %2$d…</string>
+    <string name="status_import_failed">Не удалось импортировать данные.</string>
+    <string name="status_import_verify_failed">Импорт завершён, но проверка скопированных данных не прошла.</string>
+    <string name="status_import_done">Данные успешно скопированы в хранилище приложения.</string>
+    <string name="status_deleting_source">Удаление исходной папки…</string>
+    <string name="status_engine_init_failed">Не удалось запустить движок.</string>
+    <string name="status_engine_init_failed_detail">Не удалось запустить движок: %1$s</string>
+    <string name="delete_source_title">Удалить исходную папку?</string>
+    <string name="delete_source_message">Данные успешно скопированы в хранилище приложения. Исходная папка больше не нужна и только занимает место (~1.2 ГБ). Удалить её?</string>
+    <string name="delete_source_keep">Оставить</string>
+    <string name="delete_source_delete">Удалить</string>
+    <string name="delete_source_failed">Не удалось удалить автоматически, можно удалить вручную</string>
+    <string name="overlay_toggle_show">Кнопки</string>
+    <string name="overlay_toggle_hide">Скрыть кнопки</string>
+    <string name="gamepad_overlay_description">Экранные кнопки управления: D-pad, A, B, X, Y, Start и Select</string>
+    <string name="gl_surface_description">Игровая сцена. Двойное нажатие передаёт касание в центр экрана.</string>
+</resources>
