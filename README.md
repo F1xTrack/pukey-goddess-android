@@ -8,7 +8,7 @@
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)
 ![v1.4](https://img.shields.io/badge/Release-v1.4-8250DF)
 
-**[Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-vita/releases/latest)** · **Upstream:** [Jenova776/pukey-goddess-vita](https://github.com/Jenova776/pukey-goddess-vita)
+**[Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-android/releases/latest)** · **Upstream:** [Jenova776/pukey-goddess-vita](https://github.com/Jenova776/pukey-goddess-vita)
 
 ## Overview
 
@@ -41,7 +41,7 @@ An unofficial, native Android port based on the PS Vita port. It runs directly o
 
 ## Installation (Step by Step)
 
-1. **Download the APK.** From this fork’s [Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-vita/releases/latest), download `PukeyGoddessDroid-v1.4-arm64.apk`.
+1. **Download the APK.** From this fork’s [Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-android/releases/latest), download `PukeyGoddessDroid-v1.4-arm64.apk`.
 
    **SHA-256:** `532ebcb05157fcc9706ff1836d576c8077a752e9d97b2876f87aecec4411ce76`
 
@@ -74,7 +74,7 @@ The app uses Android’s **Storage Access Framework (SAF)** and gets access only
 
 ### Where is the original Vita branch?
 
-The original Vita branch is preserved unchanged as [`main`](https://github.com/F1xTrack/pukey-goddess-vita/tree/main) in this fork. The Android port lives on [`android`](https://github.com/F1xTrack/pukey-goddess-vita/tree/android).
+The original Vita branch is preserved unchanged as [`main`](https://github.com/F1xTrack/pukey-goddess-android/tree/main) in this fork. The Android port lives on [`android`](https://github.com/F1xTrack/pukey-goddess-android/tree/android).
 
 <a name="build-from-source"></a>
 
