@@ -1,54 +1,109 @@
-# PUKEY GODDESS SHOT TRICK
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="192" height="192" alt="PUKEY GODDESS SHOT TRICK launcher icon">
 
-**Android ARM64 port — v1.4**
+# PUKEY GODDESS SHOT TRICK — Android ARM64 Port
 
-An unofficial native Android port forked from [Jenova776/pukey-goddess-vita at `363415f`](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f). It uses OpenGL ES 3.0 for graphics, AAudio for audio and MediaCodec for video. No emulator is needed.
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
+![ARM64](https://img.shields.io/badge/ABI-ARM64-34495E)
+![OpenGL ES 3.0](https://img.shields.io/badge/OpenGL%20ES-3.0-5586A4)
+![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)
+![v1.4](https://img.shields.io/badge/Release-v1.4-8250DF)
 
-The port is not affiliated with the original developers or publisher. **The repository and APK do not include the game files.**
+**[Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-vita/releases/latest)** · **Upstream:** [Jenova776/pukey-goddess-vita](https://github.com/Jenova776/pukey-goddess-vita)
 
-## What’s in v1.4
+## Overview
 
-- Native 1080p 3D rendering and 30, 60 or 120 FPS targets selectable in the in-game settings. Actual performance depends on your device.
-- Multitouch controls: virtual stick, camera swipe with 5× sensitivity by default (adjustable in the in-game settings), and localized contextual buttons that can collapse into a compact icon. Tap glasses and menus directly.
-- Gamepad support, saves, settings and in-game trophies.
-- First-run data import through Android’s Storage Access Framework (SAF), with no broad storage permission.
-- **Quit Game** exits cleanly so the app can be launched again.
+An unofficial, native Android port based on the PS Vita port. It runs directly on Android without an emulator and is not affiliated with the original developers or publisher. **The repository and APK do not include the game files.**
+
+### Key Features
+
+- **Graphics:** Native 1080p (1920 × 1080) 3D rendering with OpenGL ES 3.0. DXT1 and DXT5 textures are decoded on the CPU for compatibility with Mali and Adreno GPUs.
+- **Audio and video:** AAudio output with automatic reconnection after audio-stream disconnects, and video playback through Android MediaCodec.
+- **Frame rate:** Choose **30, 60, or 120 FPS** in the in-game settings. These are targets, not guarantees; actual performance and display refresh depend on the device.
+- **Progress and settings:** Persistent game saves, settings, and in-game trophies.
+- **Exit and restart:** Use **Quit Game** to exit cleanly. Open the app again whenever you want to resume playing.
+
+## Controls (Touch & Gamepad)
+
+| Action | How to use it |
+| --- | --- |
+| Move and look at the same time | Hold the virtual left stick with one thumb and swipe on the right half of the screen with the other to turn the camera. Both inputs work at once. |
+| Adjust the camera | Open the in-game settings to change **Camera Sensitivity** or toggle **Invert Camera**. The default touch-camera response is **5×** the previous Android baseline. |
+| Use contextual actions | The on-screen buttons are localized and change with the current scene. Collapse the controls into a compact icon to clear the view; tap the icon to bring them back. |
+| Interact directly | Tap glasses or supported on-screen interface elements directly. |
+| Play with a controller | Connect a physical gamepad recognized by Android to use controller inputs instead of the touch controls. |
 
 ## Requirements
 
-- Android 8.0 or newer (API 26+), an ARM64 device (`arm64-v8a`), and OpenGL ES 3.0 or newer.
-- Your own legally obtained copy of the PC game. Use the upstream Vita converter to prepare its `Paks/` and `conv/` folders. The port expects the Steam 1.0.2 game files; other versions may not work.
-- Free internal storage for the imported game data in addition to the copy you select.
+- **Android 8.0 or newer** (API 26+).
+- **ARM64** Android (`arm64-v8a`) and **OpenGL ES 3.0 or newer**.
+- About **2.5 GB of free space** on the Android device during copying and import, when both copies may be present.
+- Your own legally obtained **Steam copy of the PC game, version 1.0.2**, and a Windows PC to run the upstream converter.
 
-## Install and play
+## Installation (Step by Step)
 
-1. Download the Android v1.4 APK from this fork’s [GitHub Releases](../../releases).
-2. On your PC, follow the [upstream converter instructions](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f#installation). Extract the Windows converter ZIP and run `Convert.bat` against your PC installation. You don’t need the Vita `.vpk` or a Vita.
-3. Copy the resulting `copy_to_vita/data/pukey/` folder to your Android device, for example under `Downloads`. Keep `Paks/` and `conv/` side by side inside that folder.
-4. Install and launch the APK. In Android’s folder picker, select the **`pukey/` folder** (not `Paks/` or `conv/`), confirm access, and let the import finish.
+1. **Download the APK.** From this fork’s [Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-vita/releases/latest), download `PukeyGoddessDroid-v1.4-arm64.apk`.
 
-**Coming from a debug build?** The public APK is signed with a different key. Android cannot install it over the debug build. Back up any saves you want to keep before uninstalling the debug app: uninstalling removes app-local data. Then install the release APK and import the game data again.
+   **SHA-256:** `532ebcb05157fcc9706ff1836d576c8077a752e9d97b2876f87aecec4411ce76`
 
-## Build from source
+2. **Prepare the game data on your PC.** Follow the [upstream Windows converter instructions](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f#installation): extract the converter ZIP and run `Convert.bat` against your Steam installation. You need neither a PS Vita nor the `.vpk`. The converter produces this folder:
 
-Install JDK 17+, Android SDK Platform 35, NDK `29.0.14206865`, and CMake `3.22.1`. Set `JAVA_HOME` and `ANDROID_HOME` for your installation. The included wrapper uses Gradle `8.12.1`.
+   ```text
+   copy_to_vita/
+   └── data/
+       └── pukey/
+           ├── Paks/
+           └── conv/
+   ```
+
+3. **Copy `pukey/` to your Android device.** For example, put it inside `Download/`. Keep `Paks/` and `conv/` side by side inside `pukey/`.
+4. **Install, launch, and import.** In Android’s system folder picker (Storage Access Framework), select **`pukey/` itself**, not `Paks/` or `conv/`. Confirm access and wait for the import to finish. Once the import succeeds, you can delete the copy you transferred to shared storage.
+
+## FAQ & Troubleshooting
+
+### Why is 120 FPS capped at 60?
+
+Android’s **Power Saving** or **Battery Saver** mode often caps the display at 60 Hz even if you select 120 FPS in the game. If your display supports 120 Hz, turn off battery saving, enable the higher refresh rate in Android’s display settings, and select **120 FPS** in the game. A 120 FPS target does not guarantee that the game will sustain that frame rate.
+
+### Why won’t the release install over my old debug build?
+
+The public APK is signed with a separate release key. Android will not install it over a debug APK signed with a different key. **Uninstalling the debug app erases its saves and other app-local data.** Back up anything you can and want to keep before uninstalling, then install the release APK and import the game data again.
+
+### Why is there no storage permission prompt?
+
+The app uses Android’s **Storage Access Framework (SAF)** and gets access only to the folder you select. It does not request broad storage access and does not declare the `INTERNET` permission.
+
+### Where is the original Vita branch?
+
+The original Vita branch is preserved unchanged as [`main`](https://github.com/F1xTrack/pukey-goddess-vita/tree/main) in this fork. The Android port lives on [`android`](https://github.com/F1xTrack/pukey-goddess-vita/tree/android).
+
+<a name="build-from-source"></a>
+
+## Building from Source
+
+Install **JDK 17+**, **Android SDK Platform 35**, **NDK `29.0.14206865`**, and **CMake `3.22.1`**. Set `JAVA_HOME` and `ANDROID_HOME` for your installation. The included wrapper uses **Gradle `8.12.1`**.
+
+From the repository root:
 
 ```sh
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease
 ```
 
-On Windows, use `.\gradlew.bat` instead of `./gradlew`. For a **signed** release, set all four environment variables before running `assembleRelease`:
+On Windows, use `.\gradlew.bat` instead of `./gradlew`. Build outputs are under `app/build/outputs/apk/`. Add `--offline` after the wrapper distribution and dependencies have been cached.
 
-| Variable | Value |
+For a **signed** release build, set all four environment variables before running `assembleRelease`:
+
+| Environment variable | Purpose |
 | --- | --- |
 | `PUKEY_RELEASE_STORE_FILE` | Path to your keystore |
 | `PUKEY_RELEASE_STORE_PASSWORD` | Keystore password |
 | `PUKEY_RELEASE_KEY_ALIAS` | Signing key alias |
 | `PUKEY_RELEASE_KEY_PASSWORD` | Signing key password |
 
-Without signing credentials the release APK is unsigned. Keep keys and passwords out of Git. APKs are written to `app/build/outputs/apk/`. Add `--offline` once the Gradle wrapper and dependency caches are populated.
+Without signing credentials, the release APK is unsigned. Keep keystores and passwords out of Git.
 
-## License and credits
+## Credits & License
 
-The port code is licensed under [GNU GPL 3.0](LICENSE). Thanks to Jenova776 and the upstream contributors for the Vita port. The original game and upstream-sourced launcher icon belong to Alliance Arts Inc. and are not covered by the GPL. See [Third-party notices](THIRD_PARTY.md) for attribution and corresponding source.
+The port code is licensed under the [GNU General Public License v3.0](LICENSE). Thanks to [Jenova776](https://github.com/Jenova776) and the Vita port contributors for the work this port builds on.
+
+The original **PUKEY GODDESS SHOT TRICK** game and the launcher icon sourced from the upstream Vita port belong to **Alliance Arts Inc.** and are not covered by the GPL. See [Third-party notices](THIRD_PARTY.md) for attribution and corresponding source, and the [project documentation index](.docs/README.md) for architecture and development guides.
