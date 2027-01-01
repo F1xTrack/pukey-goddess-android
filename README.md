@@ -8,6 +8,8 @@
 ![GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)
 ![v1.4](https://img.shields.io/badge/Release-v1.4-8250DF)
 
+**English** · **[Русский](README.ru.md)**
+
 **[Latest Release (v1.4)](https://github.com/F1xTrack/pukey-goddess-android/releases/latest)** · **Upstream:** [Jenova776/pukey-goddess-vita](https://github.com/Jenova776/pukey-goddess-vita)
 
 ## Overview
