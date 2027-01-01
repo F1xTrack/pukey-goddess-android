@@ -21,9 +21,9 @@ typedef struct {
 } PkTexture;
 
 /* Carrega um UTexture2D do IoStore (caminho do .uasset sem mount point) e sobe para a GPU.
- * max_dim: pula mips maiores que isso (economia de memoria). Formatos nativos: DXT1/DXT5/BGRA8/G8.
- * No Android DXT1/DXT5 sao decodificados na CPU (android_dxt) e sobem como GL_RGBA8; G8 sobe GL_R8 + swizzle.
- * Retorna 0 ou <0 (formato nao suportado e logado como UNIMPLEMENTED). */
+ * O caminho direto limita max_dim a 2048 e usa o primeiro mip que cabe; se nenhum couber, reduz o ultimo.
+ * DXT1/DXT5/BGRA8/BC7/BC5/BC6H/FloatRGBA sobem como GL_RGBA8; G8/R16F como GL_R8 + swizzle.
+ * Retorna 0 ou <0. */
 int  pk_texture_load(PkIoStore *ios, const char *uasset_path, int max_dim, PkTexture *out);
 /* mips != 0: sobe tambem os mips menores (ate 4x4) e usa filtro com mipmap */
 int  pk_texture_load_ex(PkIoStore *ios, const char *uasset_path, int max_dim, int mips, PkTexture *out);
@@ -39,9 +39,6 @@ void pk_texture_lz_open(const char *path);
 int  pk_texture_lz_on(void);
 /* material ja resolvido do mesmo arquivo; NULL = nao tem (usar pk_mat_resolve) */
 const PkMaterial *pk_texture_pack_mat(const char *game_path);
-/* UTexture2DArray DXT1/DXT5 (ex. T2DArray_Choise_*: quadros 1920x1080 com fundo verde): cada fatia vira uma
- * textura GL, reduzida por amostragem de blocos 4x4 ate caber em max_dim. BGRA8 (T2DA_Number): media de caixa,
- * sobe RGBA. Retorna o numero de fatias ou <0. */
 /* BC5 (normal map) lido do jogo e aberto em RGBA8 (r, g, 255, 255), nivel 0, com repeticao: o .pktx dele e DXT1 (5-6
  * bits por canal), grosso demais para deslocar uv */
 int  pk_texture_load_bc5(PkIoStore *ios, const char *uasset_path, PkTexture *out);
@@ -49,9 +46,11 @@ int  pk_texture_load_bc5(PkIoStore *ios, const char *uasset_path, PkTexture *out
 #include "pk_lookdata.h"   /* pk_texture_read_raw */
 /* leitura adiantada (pk_prefetch.h): os proximos pk_texture_load_ex/_array com os mesmos parametros nao esperam o cartao */
 void pk_texture_prefetch(PkIoStore *ios, const char *uasset_path, int max_dim);
-/* 1 = a leitura adiantada dela ja esta na memoria */
+/* 1 = pode carregar: prefetch desativado ou dados/prefixo do IoStore ja na memoria */
 int  pk_texture_ready(const char *uasset_path, int max_dim);
 void pk_texture_prefetch_array(PkIoStore *ios, const char *uasset_path, int max_dim, int max_slices);
+/* UTexture2DArray: cada fatia vira uma GL_TEXTURE_2D. Caminho direto a partir do mip inline/ubulk,
+ * limitado a 960 px por lado e a max_slices fatias. Retorna o numero de fatias ou <0. */
 int  pk_texture_load_array(PkIoStore *ios, const char *uasset_path, int max_dim, PkTexture *out, int max_slices);
 /* diagnostico do swizzle: no Android nao ha swizzle GXM (DXT decodificado na CPU); sempre 0 */
 int  pk_texture_swizzle_selftest(void);

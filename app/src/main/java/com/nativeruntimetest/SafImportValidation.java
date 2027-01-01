@@ -28,7 +28,39 @@ public final class SafImportValidation {
     /** Upper bound on directories visited for one selected tree root. */
     public static final int MAX_VISITED_DIRECTORIES = 1024;
 
+    public enum SourceLayout {
+        CONVERTED, RAW_STEAM_ROOT, RAW_STEAM_INNER, INVALID
+    }
+
+    @FunctionalInterface
+    public interface PathProbe<E extends Exception> {
+        boolean exists(String path) throws E;
+    }
+
     private SafImportValidation() {
+    }
+
+    /**
+     * Recognizes directory and regular-file paths relative to the selected root.
+     * This is a structural check; mandatory asset sizes are checked before copying.
+     */
+    public static <E extends Exception> SourceLayout detectSourceLayout(
+            PathProbe<E> directory, PathProbe<E> regularFile) throws E {
+        if (directory.exists(DataLayout.PAK_DIRECTORY)
+                && directory.exists(DataLayout.CONV_DIRECTORY)
+                && regularFile.exists("conv/schema.bin")) {
+            return SourceLayout.CONVERTED;
+        }
+        String prefix = DataLayout.STEAM_SUBDIR + "/";
+        if (directory.exists(prefix + DataLayout.STEAM_PAKS_REL)
+                && regularFile.exists(prefix + DataLayout.STEAM_EXE_REL)) {
+            return SourceLayout.RAW_STEAM_ROOT;
+        }
+        if (directory.exists(DataLayout.STEAM_PAKS_REL)
+                && regularFile.exists(DataLayout.STEAM_EXE_REL)) {
+            return SourceLayout.RAW_STEAM_INNER;
+        }
+        return SourceLayout.INVALID;
     }
 
     public static boolean isValidDocumentName(String name) {

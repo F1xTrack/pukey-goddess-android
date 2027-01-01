@@ -126,7 +126,8 @@ int pk_pak_open(PkPak *pak, const char *path) {
             e->offset = (v & (1u << 31)) ? (int64_t)r32(&er) : (int64_t)r64(&er);
             e->size = (v & (1u << 30)) ? (int64_t)r32(&er) : (int64_t)r64(&er);
             e->csize = e->method ? ((v & (1u << 29)) ? (int64_t)r32(&er) : (int64_t)r64(&er)) : e->size;
-            if (v & (1u << 22)) PAK_UNIMPL("pak: entrada criptografada");
+            e->encrypted = (v >> 22) & 1u;
+            if (e->encrypted) PAK_UNIMPL("pak: entrada criptografada");
             e->block_count = (v >> 6) & 0xFFFF;
             /* o bitfield guarda BlockSize>>11 (perde os bits baixos): com 1 bloco, o bloco e o arquivo inteiro */
             if (e->block_count == 1) e->block_size = (uint32_t)e->size;
@@ -173,6 +174,29 @@ static int64_t data_start(const PkPakEntry *e) {
 int64_t pk_pak_raw_offset(const PkPak *pak, uint32_t idx) {
     if (idx >= pak->count || pak->entries[idx].method) return -1;
     return data_start(&pak->entries[idx]);
+}
+
+int pk_pak_find_raw_range(const PkPak *pak, const char *entry_name,
+                          int64_t *out_offset, int64_t *out_size) {
+    if (!pak || !pak->f || !entry_name || !out_offset || !out_size) return 0;
+    int idx = pk_pak_find(pak, entry_name);
+    if (idx < 0) return 0;
+    const PkPakEntry *e = &pak->entries[idx];
+    if (e->method || e->encrypted || e->block_count || e->size <= 0 ||
+        e->size != e->csize || e->offset < 0) return 0;
+    int64_t file_size = pk_file_size(pak->f);
+    if (file_size < PAK_ENTRY_HDR || e->offset > file_size - PAK_ENTRY_HDR) return 0;
+    int64_t start = data_start(e);
+    if (e->size > file_size - start) return 0;
+
+    uint8_t header[PAK_ENTRY_HDR];
+    if (pk_file_read_at(pak->f, e->offset, header, sizeof(header)) != 0 ||
+        rd64(header + 8) != (uint64_t)e->size ||
+        rd64(header + 16) != (uint64_t)e->size ||
+        rd32(header + 24) != 0 || header[48] != 0) return 0;
+    *out_offset = start;
+    *out_size = e->size;
+    return 1;
 }
 
 int pk_pak_read(PkPak *pak, uint32_t idx, uint64_t off, void *dst_v, size_t len) {

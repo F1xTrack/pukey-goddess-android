@@ -3,13 +3,17 @@
     <string name="app_name">PUKEY GODDESS SHOT TRICK</string>
     <string name="choose_folder">Выбрать папку с данными</string>
     <string name="touch_hint">Данные ещё не импортированы. Показана тестовая сцена: коснитесь экрана.</string>
-    <string name="status_no_data">Выберите папку PukeyData с папками Paks и conv.</string>
+    <string name="status_no_data">Выберите папку игры из Steam (PUKEY GODDESS SHOT TRICK) или готовую папку Paks + conv.</string>
     <string name="status_cancelled">Выбор папки отменён.</string>
     <string name="status_picker_unavailable">Системный выбор папок недоступен на этом устройстве.</string>
     <string name="status_storage_unavailable">Хранилище приложения недоступно.</string>
     <string name="status_data_root_failed">Не удалось задать каталог данных для движка.</string>
     <string name="status_import_started">Импорт данных: подготовка…</string>
     <string name="status_import_progress">Импорт: %1$d / %2$d…</string>
+    <string name="status_import_bake">Запекание света: %1$d%%</string>
+    <string name="skip_import_light">Пропустить свет (быстрее)</string>
+    <string name="status_import_skip_light">Пропуск запекания света…</string>
+    <string name="status_import_verifying">Проверка данных импорта…</string>
     <string name="status_import_failed">Не удалось импортировать данные.</string>
     <string name="status_import_verify_failed">Импорт завершён, но проверка скопированных данных не прошла.</string>
     <string name="status_import_done">Данные успешно скопированы в хранилище приложения.</string>
@@ -25,4 +29,15 @@
     <string name="overlay_toggle_hide">Скрыть кнопки</string>
     <string name="gamepad_overlay_description">Экранные кнопки управления: D-pad, A, B, X, Y, Start и Select</string>
     <string name="gl_surface_description">Игровая сцена. Двойное нажатие передаёт касание в центр экрана.</string>
+    <string name="standby_missing_title">Не хватает роликов STANDBY</string>
+    <string name="standby_missing_message">Отсутствует %1$d из %2$d вложенных роликов в conv/Movie. Выберите прежнюю папку с данными (только чтение) для восстановления или продолжите без восстановления.</string>
+    <string name="standby_pick_folder">Выбрать папку</string>
+    <string name="standby_continue_without">Продолжить без восстановления</string>
+    <string name="standby_picker_missing">Нет приложения для выбора папки.</string>
+    <string name="standby_folder_not_selected">Папка не выбрана.</string>
+    <string name="standby_repairing">Восстановление STANDBY из выбранной папки…</string>
+    <string name="standby_repair_error">Ошибка восстановления STANDBY.</string>
+    <string name="standby_repair_start_failed">Не удалось запустить восстановление.</string>
+    <string name="standby_repaired">STANDBY восстановлены (%1$d).</string>
+    <string name="standby_repair_incomplete">Не удалось восстановить все ролики (осталось %1$d). %2$s</string>
 </resources>

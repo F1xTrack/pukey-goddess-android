@@ -5,8 +5,7 @@
  *
  * Port changes (Android GLES 3.2):
  *  - no VitaGL / GXM texture objects and no GXM transfer calls (removed completely);
- *  - no desktop compressed-texture formats (not guaranteed on GLES): DXT1/DXT5 are decoded on the CPU with
- *    platform/android_dxt.h and uploaded as GL_RGBA8 (GL_UNPACK_ALIGNMENT = 1);
+ *  - DXT1/DXT5 and BCn are decoded on the CPU with platform/android_dxt and bcdec, then uploaded as GL_RGBA8;
  *  - no legacy single-channel luminance format: G8 is uploaded as GL_R8 + GL_TEXTURE_SWIZZLE_* (R=G=B=L, A=1);
  *  - pack chains built for GXM (levels > 0, Morton swizzle) are skipped; textures load from the game package;
  *  - no Vita VRAM allocators: plain malloc/free.
@@ -16,11 +15,12 @@
 #include "pk_light.h"
 #include "pk_texpack.h"
 #include "pk_convpath.h"
-#include "pk_dxt.h"
 #include "pk_texlz.h"
 #include "android_dxt.h"
 
 #include <GLES3/gl3.h>
+#include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,13 +29,195 @@
 #include "pk_prefetch.h"
 #include "pk_zen.h"
 
-static int mip_bytes(const char *fmt, int w, int h, size_t *out) {
-    size_t bw = (size_t)(w + 3) / 4, bh = (size_t)(h + 3) / 4;
-    if (!strcmp(fmt, "PF_DXT1")) *out = bw * bh * 8;
-    else if (!strcmp(fmt, "PF_DXT5")) *out = bw * bh * 16;
-    else if (!strcmp(fmt, "PF_B8G8R8A8")) *out = (size_t)w * h * 4;
-    else if (!strcmp(fmt, "PF_G8")) *out = (size_t)w * h;
-    else return -1;
+/* One implementation in the Android renderer TU; other users of bcdec are independent. */
+#define BCDECDEF static __attribute__((unused))
+#define BCDEC_IMPLEMENTATION
+#include "../../third_party/bcdec/bcdec.h"
+#undef BCDEC_IMPLEMENTATION
+#undef BCDECDEF
+
+enum {
+    TEX_MAX_SIDE = 16384, TEX_MAX_2D = 2048, TEX_MAX_ARRAY = 960,
+    TEX_MAX_PACKAGE = 128u << 20, TEX_MAX_SOURCE_SLICE = 64u << 20
+};
+typedef enum { DXT1, DXT5, BGRA8, G8, BC7, BC5, BC6H, FLOAT_RGBA, R16F, UNKNOWN } TexFormat;
+static const struct { const char *name; int block, src_bpp, dst_bpp; } formats[] = {
+    [DXT1] = {"PF_DXT1", 4, 8, 4}, [DXT5] = {"PF_DXT5", 4, 16, 4},
+    [BGRA8] = {"PF_B8G8R8A8", 1, 4, 4}, [G8] = {"PF_G8", 1, 1, 1},
+    [BC7] = {"PF_BC7", 4, 16, 4}, [BC5] = {"PF_BC5", 4, 16, 4},
+    [BC6H] = {"PF_BC6H", 4, 16, 4}, [FLOAT_RGBA] = {"PF_FloatRGBA", 1, 8, 4},
+    [R16F] = {"PF_R16F", 1, 2, 1}
+};
+
+static TexFormat tex_format(const char *name)
+{
+    for (int i = 0; i < UNKNOWN; i++) if (!strcmp(formats[i].name, name)) return (TexFormat)i;
+    return UNKNOWN;
+}
+
+static size_t slice_bytes(TexFormat fmt, int w, int h)
+{
+    if (fmt == UNKNOWN || w <= 0 || h <= 0 || w > TEX_MAX_SIDE || h > TEX_MAX_SIDE) return 0;
+    int block = formats[fmt].block;
+    size_t n = (size_t)((w + block - 1) / block) * ((h + block - 1) / block) * formats[fmt].src_bpp;
+    return n <= TEX_MAX_SOURCE_SLICE ? n : 0;
+}
+
+static uint8_t half_gamma[0x3c00], half_linear[0x3c00];
+static pthread_once_t half_once = PTHREAD_ONCE_INIT;
+
+static void init_half_quantization(void)
+{
+    /* Same clamp/gamma and rounding as tex_convert.c. In [0,1), half values are exact floats. */
+    for (int i = 0; i < 0x3c00; i++) {
+        int exponent = i >> 10, mantissa = i & 1023;
+        float f = exponent ? ldexpf(1.0f + mantissa / 1024.0f, exponent - 15) : mantissa / 16777216.0f;
+        half_gamma[i] = (uint8_t)(powf(f, 1.0f / 2.2f) * 255.0f + 0.5f);
+        half_linear[i] = (uint8_t)(f * 255.0f + 0.5f);
+    }
+}
+
+static uint8_t half_u8(uint16_t h, const uint8_t *table)
+{
+    if (h & 0x8000) return 0;
+    return h >= 0x3c00 ? 255 : table[h];
+}
+
+static uint16_t read_half(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+
+static void decode_block(TexFormat fmt, const uint8_t *src, uint8_t out[64])
+{
+    if (fmt == DXT1 || fmt == DXT5) {
+        if (fmt == DXT1) {
+            android_dxt1_decode_rgba8(src, 8, 4, 4, out, 64);
+            for (int i = 3; i < 64; i += 4) out[i] = 255;
+        } else android_dxt5_decode_rgba8(src, 16, 4, 4, out, 64);
+        return;
+    }
+    /* bcdec reads 64-bit words; inline Zen offsets need not be aligned. */
+    unsigned long long block[2];
+    memcpy(block, src, sizeof(block));
+    if (fmt == BC7) bcdec_bc7(block, out, 16);
+    else if (fmt == BC5) {
+        uint8_t rg[32];
+        bcdec_bc5(block, rg, 8);
+        for (int i = 0; i < 16; i++) {
+            float nx = rg[2 * i] / 127.5f - 1.0f, ny = rg[2 * i + 1] / 127.5f - 1.0f;
+            float nz = 1.0f - nx * nx - ny * ny;
+            out[4 * i] = rg[2 * i];
+            out[4 * i + 1] = rg[2 * i + 1];
+            out[4 * i + 2] = (uint8_t)((sqrtf(nz > 0 ? nz : 0) * 0.5f + 0.5f) * 255.0f);
+            out[4 * i + 3] = 255;
+        }
+    } else {
+        unsigned short rgb[48];
+        bcdec_bc6h_half(block, rgb, 12, 0);
+        for (int i = 0; i < 16; i++) {
+            for (int c = 0; c < 3; c++) out[4 * i + c] = half_u8(rgb[3 * i + c], half_gamma);
+            out[4 * i + 3] = 255;
+        }
+    }
+}
+
+static void decode_pixel(TexFormat fmt, const uint8_t *src, uint8_t *out)
+{
+    if (fmt == G8) out[0] = src[0];
+    else if (fmt == R16F) out[0] = half_u8(read_half(src), half_linear);
+    else if (fmt == BGRA8) {
+        out[0] = src[2]; out[1] = src[1]; out[2] = src[0]; out[3] = src[3];
+    } else {
+        for (int i = 0; i < 3; i++) out[i] = half_u8(read_half(src + 2 * i), half_gamma);
+        out[3] = half_u8(read_half(src + 6), half_linear);
+    }
+}
+
+typedef struct { int w, h, shift; size_t bytes; } DecodedMip;
+static DecodedMip decoded_mip(TexFormat fmt, int w, int h, int max_dim)
+{
+    int shift = 0;
+    while ((w >> shift) > max_dim || (h >> shift) > max_dim) shift++;
+    w >>= shift;
+    h >>= shift;
+    if (!w) w = 1;
+    if (!h) h = 1;
+    return (DecodedMip){w, h, shift, (size_t)w * h * formats[fmt].dst_bpp};
+}
+
+typedef struct { uint64_t rgb[3], fallback[3], alpha; uint32_t count; } TexelSum;
+static void add_texel(TexelSum *s, const uint8_t *p, int bpp)
+{
+    unsigned a = bpp == 4 ? p[3] : 1;
+    for (int c = 0; c < (bpp == 4 ? 3 : 1); c++) {
+        s->rgb[c] += p[c] * a;
+        s->fallback[c] += p[c];
+    }
+    s->alpha += a;
+    s->count++;
+}
+
+static void write_texels(uint8_t *out, const TexelSum *s, size_t pixels, int bpp)
+{
+    for (size_t i = 0; i < pixels; i++, out += bpp, s++) {
+        for (int c = 0; c < (bpp == 4 ? 3 : 1); c++)
+            out[c] = (uint8_t)(s->alpha ? (s->rgb[c] + s->alpha / 2) / s->alpha
+                                      : (s->fallback[c] + s->count / 2) / s->count);
+        if (bpp == 4) out[3] = (uint8_t)((s->alpha + s->count / 2) / s->count);
+    }
+}
+
+/* A 4-row source stripe (or one taller output row) is enough for alpha-weighted box reduction.
+ * The full-resolution RGBA image is never allocated and compressed blocks are decoded only once. */
+static int decode_slice(TexFormat fmt, const uint8_t *src, size_t src_n, int w, int h,
+                        const DecodedMip *m, uint8_t *dst, size_t dst_n)
+{
+    size_t expected = slice_bytes(fmt, w, h);
+    if (!src || !dst || !expected || src_n != expected || dst_n < m->bytes) return -1;
+    if (fmt == BC6H || fmt == FLOAT_RGBA || fmt == R16F) pthread_once(&half_once, init_half_quantization);
+    int bpp = formats[fmt].dst_bpp, unit = formats[fmt].src_bpp, block = formats[fmt].block;
+    if (!m->shift && fmt == DXT1) {
+        int rc = android_dxt1_decode_rgba8(src, src_n, w, h, dst, dst_n);
+        if (!rc) for (size_t i = 3; i < m->bytes; i += 4) dst[i] = 255;
+        return rc;
+    }
+    if (!m->shift && fmt == DXT5) return android_dxt5_decode_rgba8(src, src_n, w, h, dst, dst_n);
+    if (block == 1 && !m->shift) {
+        if (fmt == G8) memcpy(dst, src, src_n);
+        else for (size_t i = 0; i < (size_t)w * h; i++) decode_pixel(fmt, src + i * unit, dst + i * bpp);
+        return 0;
+    }
+    int k = 1 << m->shift, stripe = k > block ? k : block;
+    int sw = m->w * k < w ? m->w * k : w, sh = m->h * k < h ? m->h * k : h;
+    int stride = (w + block - 1) / block;
+    size_t sums = (size_t)m->w * (stripe >> m->shift);
+    TexelSum *acc = m->shift ? calloc(sums, sizeof(*acc)) : NULL;
+    if (m->shift && !acc) return -1;
+    for (int sy = 0; sy < sh; sy += stripe) {
+        int bottom = sy + stripe < sh ? sy + stripe : sh;
+        if (acc) memset(acc, 0, sums * sizeof(*acc));
+        for (int by = sy; by < bottom; by += block) {
+            for (int bx = 0; bx < sw; bx += block) {
+                uint8_t p[64];
+                const uint8_t *s = src + ((size_t)(by / block) * stride + bx / block) * unit;
+                if (block == 4) decode_block(fmt, s, p);
+                else decode_pixel(fmt, s, p);
+                int cols = bx + block <= sw ? block : sw - bx;
+                int rows = by + block <= bottom ? block : bottom - by;
+                for (int y = 0; y < rows; y++) {
+                    if (acc) {
+                        TexelSum *row = acc + (size_t)((by - sy + y) >> m->shift) * m->w;
+                        for (int x = 0; x < cols; x++)
+                            add_texel(row + ((bx + x) >> m->shift), p + (y * block + x) * bpp, bpp);
+                    } else memcpy(dst + ((size_t)(by + y) * w + bx) * bpp,
+                                  p + y * block * bpp, (size_t)cols * bpp);
+                }
+            }
+        }
+        if (acc) {
+            int rows = (bottom - sy + k - 1) >> m->shift;
+            write_texels(dst + (size_t)(sy >> m->shift) * m->w * bpp, acc, (size_t)rows * m->w, bpp);
+        }
+    }
+    free(acc);
     return 0;
 }
 
@@ -121,9 +303,13 @@ static void dxt_upload(GLuint tex, int dxt1, int w, int h, const uint8_t *px, si
 static int upload_pktx(const char *path, uint8_t *b, size_t size, PkTexture *out)
 {
     uint32_t h[6];
+    if (size < sizeof(h)) { free(b); return -12; }
     memcpy(h, b, sizeof(h));
     if (h[0] != 0x58544B50u || h[1] != 1) { free(b); return -11; }
-    if (h[5] > size - 24) { free(b); return -12; }
+    TexFormat fmt = h[2] == 1 ? DXT1 : h[2] == 5 ? DXT5 : h[2] == 8 ? G8 : UNKNOWN;
+    if (h[3] > TEX_MAX_SIDE || h[4] > TEX_MAX_SIDE) { free(b); return -12; }
+    size_t bytes = slice_bytes(fmt, (int)h[3], (int)h[4]);
+    if (!bytes || h[5] < bytes || h[5] > size - sizeof(h)) { free(b); return -12; }
     const uint8_t *data = b + 24;
     GLuint tex = 0;
     glGenTextures(1, &tex);
@@ -132,14 +318,17 @@ static int upload_pktx(const char *path, uint8_t *b, size_t size, PkTexture *out
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (h[2] == 1 || h[2] == 5)
-        dxt_upload(tex, h[2] == 1, (int)h[3], (int)h[4], data, h[5], out);
-    else {
+    if (fmt == G8) {
         set_luminance_swizzle();
         tex_image_2d(GL_R8, (GLsizei)h[3], (GLsizei)h[4], GL_RED, data);
+    } else if (!dxt_upload_level(tex, fmt == DXT1, 0, (int)h[3], (int)h[4], data, h[5])) {
+        glDeleteTextures(1, &tex);
+        free(b);
+        return -12;
     }
     free(b);
     out->gl_id = tex;
+    out->levels = 1;
     out->w = (int32_t)h[3];
     out->h = (int32_t)h[4];
     snprintf(out->pixel_format, sizeof(out->pixel_format), "pktx%u", (unsigned)h[2]);
@@ -156,42 +345,147 @@ static const PkTexLzEntry *pktx_lz(const char *path)
     return pk_texlz_find(PK_LZ_PKTX, pk_light_hash(cr));
 }
 
-static int load_pktx(const char *path, PkTexture *out)
+static int load_loose_pktx(const char *path, PkTexture *out)
 {
     char fn[512];
     uint8_t *b;
     size_t n;
-    const PkTexLzEntry *z = pktx_lz(path);
-    if (z && z->size > 24 && (b = pk_texlz_read(z, 0))) return upload_pktx(path, b, z->size, out);
     pktx_name(path, fn, sizeof(fn));
     int rc = read_pktx(fn, &b, &n, 0);
-    if (rc == -10) pk_logf("[TEX] %s nao existe: rode o conversor (tools/pc/tex_convert)", fn);
     return rc ? rc : upload_pktx(path, b, n, out);
 }
 
-/* Le o pacote; se so o comeco ja diz que o formato nao e do Vita (BC7...), devolve 1 sem ler o resto (varios MB que nao servem). */
 #define PKG_HEAD 65536u
-static int read_pkg(PkIoStore *ios, int idx, uint8_t **out, size_t *size)
+static int read_pkg_head(PkIoStore *ios, int idx, uint8_t **out, size_t *size)
 {
-    const size_t n = (size_t)ios->chunks[idx].length;
-    if (n <= 2 * PKG_HEAD) return pk_ios_read_all(ios, (uint32_t)idx, out, size);
+    uint64_t total = ios->chunks[idx].length;
+    size_t n = total > PKG_HEAD ? PKG_HEAD : (size_t)total;
+    if (!n) return -1;
     uint8_t *b = (uint8_t *)malloc(n + PK_OODLE_SAFE_SPACE);
     if (!b) return -1;
-    if (pk_ios_read(ios, (uint32_t)idx, 0, b, PKG_HEAD) != 0) { free(b); return -1; }
-    PkZenPackage z;
-    PkTexInfo t;
-    size_t e;
-    memset(&t, 0, sizeof(t));
-    if (pk_zen_parse_partial(&z, b, PKG_HEAD) == 0) {
-        (void)pk_zen_texture_info(&z, 0, &t);   /* falha nos mips que nao foram lidos; o formato ja saiu */
-        int foreign = !strncmp(t.pixel_format, "PF_", 3) && mip_bytes(t.pixel_format, 4, 4, &e) != 0;
-        if (foreign) { pk_zen_free(&z); free(b); return 1; }
-    }
-    pk_zen_free(&z);
-    if (pk_ios_read(ios, (uint32_t)idx, PKG_HEAD, b + PKG_HEAD, n - PKG_HEAD) != 0) { free(b); return -1; }
+    if (pk_ios_read(ios, (uint32_t)idx, 0, b, n) != 0) { free(b); return -1; }
     *out = b;
     *size = n;
     return 0;
+}
+
+static int read_pkg_tail(PkIoStore *ios, int idx, uint8_t **buf, size_t *size)
+{
+    uint64_t total = ios->chunks[idx].length;
+    if (total <= *size || total > TEX_MAX_PACKAGE) return -1;
+    size_t n = (size_t)total;
+    uint8_t *b = realloc(*buf, n + PK_OODLE_SAFE_SPACE);
+    if (!b) return -1;
+    *buf = b;
+    if (pk_ios_read(ios, (uint32_t)idx, *size, b + *size, n - *size) != 0) return -1;
+    *size = n;
+    return 0;
+}
+
+static int texture_info(const uint8_t *buf, size_t size, int partial, int array, PkTexInfo *t)
+{
+    PkZenPackage z;
+    memset(t, 0, sizeof(*t));
+    int rc = partial ? pk_zen_parse_partial(&z, buf, size) : pk_zen_parse(&z, buf, size);
+    if (!rc) {
+        rc = -1;
+        /* Texture2DArray may follow BCS_TextureArrayFrameMap (export 0). */
+        for (uint32_t i = 0; i < z.export_count && (array || i == 0); i++) {
+            rc = pk_zen_texture_info(&z, i, t);
+            if (!rc && t->mip_count > 0) break;
+            rc = -1;
+        }
+    }
+    pk_zen_free(&z);
+    return rc;
+}
+
+static int legacy_format(const PkTexInfo *t)
+{
+    return tex_format(t->pixel_format) <= G8;
+}
+
+static int select_mip(const PkTexInfo *t, int max_dim)
+{
+    int m = 0;
+    while (m + 1 < t->mip_count && (t->mips[m].w > max_dim || t->mips[m].h > max_dim)) m++;
+    return m;
+}
+
+typedef struct {
+    PkIoStore *ios;
+    const uint8_t *pkg;
+    size_t pkgsize;
+    const char *path;
+    int bulk;
+    uint8_t *raw, *decoded;
+    size_t raw_cap, decoded_cap;
+} TextureRead;
+
+static int reserve(uint8_t **buf, size_t *cap, size_t bytes)
+{
+    if (*cap >= bytes) return 0;
+    uint8_t *next = realloc(*buf, bytes);
+    if (!next) return -1;
+    *buf = next;
+    *cap = bytes;
+    return 0;
+}
+
+static int find_bulk(TextureRead *r)
+{
+    char name[512];
+    size_t len = strlen(r->path);
+    if (len < 7 || len >= sizeof(name) || strcmp(r->path + len - 7, ".uasset")) return -1;
+    snprintf(name, sizeof(name), "%.*s.ubulk", (int)(len - 7), r->path);
+    return pk_ios_find(r->ios, name);
+}
+
+static const uint8_t *read_slice(TextureRead *r, const PkTexMip *mp, size_t bytes, int slice, int slices)
+{
+    if (!bytes || slice < 0 || slice >= slices || (uint64_t)mp->size != (uint64_t)bytes * slices) return NULL;
+    size_t displacement = (size_t)slice * bytes;
+    if (mp->inline_offset >= 0) {
+        uint64_t offset = (uint64_t)mp->inline_offset;
+        if (offset > r->pkgsize || (uint64_t)mp->size > r->pkgsize - offset) return NULL;
+        return r->pkg + offset + displacement;
+    }
+    if (mp->bulk_offset < 0) return NULL;
+    if (r->bulk == -2) r->bulk = find_bulk(r);
+    if (r->bulk < 0) return NULL;
+    uint64_t offset = (uint64_t)mp->bulk_offset, length = r->ios->chunks[r->bulk].length;
+    if (offset > length || (uint64_t)mp->size > length - offset) return NULL;
+    if (reserve(&r->raw, &r->raw_cap, bytes + PK_OODLE_SAFE_SPACE) != 0) return NULL;
+    if (pk_ios_read(r->ios, (uint32_t)r->bulk, offset + displacement, r->raw, bytes) != 0) return NULL;
+    return r->raw;
+}
+
+static int read_decoded(TextureRead *r, TexFormat fmt, const PkTexMip *mp, const DecodedMip *d, int slice, int slices)
+{
+    size_t bytes = slice_bytes(fmt, mp->w, mp->h);
+    const uint8_t *src = read_slice(r, mp, bytes, slice, slices);
+    if (!src || reserve(&r->decoded, &r->decoded_cap, d->bytes) != 0) return -1;
+    return decode_slice(fmt, src, bytes, mp->w, mp->h, d, r->decoded, r->decoded_cap);
+}
+
+static GLuint create_direct_texture(TexFormat fmt)
+{
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    if (!tex) return 0;
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (formats[fmt].dst_bpp == 1) set_luminance_swizzle();
+    return tex;
+}
+
+static void upload_direct_level(TexFormat fmt, int level, const DecodedMip *d, const uint8_t *pixels)
+{
+    int luminance = formats[fmt].dst_bpp == 1;
+    tex_image_2d_level(level, luminance ? GL_R8 : GL_RGBA8, d->w, d->h, luminance ? GL_RED : GL_RGBA, pixels);
 }
 
 static int is_pot(int v) { return v > 0 && !(v & (v - 1)); }
@@ -299,6 +593,7 @@ static uint8_t *src_read(const TexPack *p, const TexSrc *s, int sliced)
 /* ---- leitura adiantada (pk_prefetch.h): so le do cartao para a RAM; quem sobe a textura continua sendo a thread do jogo */
 #define KIND_SMALL 1
 #define KIND_PKTX  2
+#define KIND_DIRECT 4
 static PkIoStore *g_pf_ios;
 
 static void small_job(const char *key, int arg)
@@ -315,19 +610,28 @@ static void tex_job(const char *path, int arg)
     uint8_t *b;
     size_t n;
     const PkTexLzEntry *z = pktx_lz(path);
-    if (z) {
-        if ((b = pk_texlz_read(z, 1))) pk_pf_put(pk_pf_key(path, KIND_PKTX), b, z->size, 0);
+    if (z && (b = pk_texlz_read(z, 1))) {
+        pk_pf_put(pk_pf_key(path, KIND_PKTX), b, z->size, 0);
         return;
     }
     int idx = pk_ios_find(g_pf_ios, path);
-    if (idx < 0 || g_pf_ios->chunks[idx].length > (12u << 20)) return;
-    if (g_pf_ios->chunks[idx].length > 2 * PKG_HEAD) pk_pf_head((uint32_t)idx, PKG_HEAD);
-    int rc = read_pkg(g_pf_ios, idx, &b, &n);
-    if (rc == 0) free(b);   /* nativa: o que e pequeno ficou guardado pelo pk_ios_read */
-    if (rc != 1) return;
-    char fn[512];
-    pktx_name(path, fn, sizeof(fn));
-    if (read_pktx(fn, &b, &n, 1) == 0) pk_pf_put(pk_pf_key(path, KIND_PKTX), b, n, 0);
+    if (idx < 0 || read_pkg_head(g_pf_ios, idx, &b, &n) != 0) return;
+    PkTexInfo t;
+    (void)texture_info(b, n, g_pf_ios->chunks[idx].length > n, 0, &t);
+    if (*t.pixel_format && !legacy_format(&t)) {
+        char fn[512];
+        uint8_t *pktx;
+        size_t size;
+        pktx_name(path, fn, sizeof(fn));
+        if (read_pktx(fn, &pktx, &size, 1) == 0) {
+            free(b);
+            pk_pf_put(pk_pf_key(path, KIND_PKTX), pktx, size, 0);
+            return;
+        }
+    }
+    /* World feed waits for a ready entry even without converted data. Cache the package prefix
+     * under the existing prefetch budget; large inline tails and ubulk stay on demand. */
+    pk_pf_put(pk_pf_key(path, KIND_DIRECT), b, n, 0);
 }
 
 void pk_texture_prefetch(PkIoStore *ios, const char *path, int max_dim)
@@ -337,14 +641,17 @@ void pk_texture_prefetch(PkIoStore *ios, const char *path, int max_dim)
     g_pf_ios = ios;
     snprintf(key, sizeof(key), "%s@%d", path, max_dim);
     if (small_on() && pack_find(&g_small, key, &s)) pk_pf_job(pk_pf_key(key, KIND_SMALL), small_job, key, 0);
-    else pk_pf_job(pk_pf_key(path, KIND_PKTX), tex_job, path, 0);
+    else if (!pk_pf_has(pk_pf_key(path, KIND_DIRECT))) pk_pf_job(pk_pf_key(path, KIND_PKTX), tex_job, path, 0);
 }
 
 int pk_texture_ready(const char *path, int max_dim)
 {
+    /* With Android's prefetch disabled pk_pf_job is a no-op, so world feed must load synchronously. */
+    const char *prefetch = getenv("PK_PF");
+    if (!prefetch || *prefetch != '1') return 1;
     char key[400];
     snprintf(key, sizeof(key), "%s@%d", path, max_dim);
-    return pk_pf_has(pk_pf_key(key, KIND_SMALL)) || pk_pf_has(pk_pf_key(path, KIND_PKTX));
+    return pk_pf_has(pk_pf_key(key, KIND_SMALL)) || pk_pf_has(pk_pf_key(path, KIND_PKTX)) || pk_pf_has(pk_pf_key(path, KIND_DIRECT));
 }
 
 static void head_job(const char *path, int arg)
@@ -415,172 +722,73 @@ int pk_texture_load_ex(PkIoStore *ios, const char *path, int max_dim, int mips, 
     int idx = pk_ios_find(ios, path);
     if (idx < 0) { pk_logf("[TEX] nao achei %s", path); return -1; }
 
-    uint8_t *pkgbuf = NULL;
     size_t pkgsize = 0;
     uint8_t *ram = (uint8_t *)pk_pf_take(pk_pf_key(path, KIND_PKTX), &pkgsize);
-    if (ram) return upload_pktx(path, ram, pkgsize, out);
-    if (pktx_lz(path)) return load_pktx(path, out);   /* sem abrir o pacote do jogo so para ver o formato */
-    int rc = read_pkg(ios, idx, &pkgbuf, &pkgsize);
-    if (rc == 1) return load_pktx(path, out);
-    if (rc != 0) { pk_logf("[TEX] %s: leitura falhou", path); return -2; }
+    if (ram && upload_pktx(path, ram, pkgsize, out) == 0) return 0;
+    const PkTexLzEntry *z = pktx_lz(path);
+    if (z && z->size > 24 && (ram = pk_texlz_read(z, 0)) && upload_pktx(path, ram, z->size, out) == 0) return 0;
 
-    PkZenPackage z;
+    uint8_t *pkg = pk_pf_take(pk_pf_key(path, KIND_DIRECT), &pkgsize);
+    if (!pkg && read_pkg_head(ios, idx, &pkg, &pkgsize) != 0) return -2;
     PkTexInfo t;
-    rc = pk_zen_parse(&z, pkgbuf, pkgsize);
-    if (rc == 0) rc = pk_zen_texture_info(&z, 0, &t) == 0 ? 0 : -3;
-    if (rc != 0) {
-        pk_logf("[TEX] %s: nao e textura (%d)", path, rc);
-        pk_zen_free(&z);
-        free(pkgbuf);
-        return rc;
+    int partial = ios->chunks[idx].length > pkgsize;
+    int rc = texture_info(pkg, pkgsize, partial, 0, &t);
+    int tried_loose = *t.pixel_format && !legacy_format(&t);
+    if (tried_loose && load_loose_pktx(path, out) == 0) { free(pkg); return 0; }
+    if (rc && partial && read_pkg_tail(ios, idx, &pkg, &pkgsize) == 0) {
+        rc = texture_info(pkg, pkgsize, 0, 0, &t);
+        if (!tried_loose && *t.pixel_format && !legacy_format(&t) && load_loose_pktx(path, out) == 0) {
+            free(pkg);
+            return 0;
+        }
     }
 
-    size_t expect;
-    if (mip_bytes(t.pixel_format, 4, 4, &expect) != 0) {
-        /* formato que o Vita nao le (BC7/BC5/...): usa a versao do conversor PC */
-        pk_zen_free(&z);
-        free(pkgbuf);
-        return load_pktx(path, out);
+    TexFormat fmt = tex_format(t.pixel_format);
+    if (rc || fmt == UNKNOWN) {
+        pk_logf("[TEX] %s: pacote ou formato %s nao suportado", path, t.pixel_format);
+        free(pkg);
+        return -3;
     }
-
-    /* primeiro mip que cabe em max_dim */
-    int m = 0;
-    while (m + 1 < t.mip_count && (t.mips[m].w > max_dim || t.mips[m].h > max_dim)) m++;
-    /* DXT com lado nao multiplo de 4 (ex. 480x270) saia embaralhado no vitaGL: volta para o mip maior que seja */
-    if (!strncmp(t.pixel_format, "PF_DXT", 6))
-        while (m > 0 && (t.mips[m].w % 4 || t.mips[m].h % 4)) m--;
+    if (max_dim <= 0 || max_dim > TEX_MAX_2D) max_dim = TEX_MAX_2D;
+    int m = select_mip(&t, max_dim);
     const PkTexMip *mp = &t.mips[m];
-    if (mip_bytes(t.pixel_format, mp->w, mp->h, &expect) != 0 || (int64_t)expect != mp->size) {
-        pk_logf("[TEX] %s: tamanho do mip%d inesperado (%lld != %u)", path, m, (long long)mp->size, (unsigned)expect);
-        pk_zen_free(&z);
-        free(pkgbuf);
-        return -5;
-    }
+    if (!slice_bytes(fmt, mp->w, mp->h)) { free(pkg); return -5; }
 
+    DecodedMip base = decoded_mip(fmt, mp->w, mp->h, max_dim);
+    TextureRead r = {.ios = ios, .path = path, .pkg = pkg, .pkgsize = pkgsize, .bulk = -2};
     GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    int is_dxt = !strcmp(t.pixel_format, "PF_DXT1") || !strcmp(t.pixel_format, "PF_DXT5");
-    int want = 1;   /* niveis esperados (filtro tem que estar certo ANTES do upload) */
-    if (mp->w <= max_dim && mp->h <= max_dim)   /* base reduzida por amostragem nao tem cadeia coerente */
-        while (mips && m + want < t.mip_count && t.mips[m + want].w >= 4 && t.mips[m + want].h >= 4) want++;
-    /* Mips DXT (lado potencia de 2): cada nivel e decodificado em RGBA8 e sobe como GL_RGBA8 no seu nivel;
-     * nos outros casos, sem mips (como no upstream). */
-    int chain_mode = is_dxt && want > 1 && is_pot(mp->w) && is_pot(mp->h);
-    if (!chain_mode) want = 1;
-    uint8_t *hostmip[PK_TEX_MAX_MIPS] = { 0 };
-    size_t hostsz[PK_TEX_MAX_MIPS] = { 0 };
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    int levels = 0, out_w = mp->w, out_h = mp->h;
-    char ub[512];
-    size_t pl = strlen(path);
-    snprintf(ub, sizeof(ub), "%.*s.ubulk", (int)(pl - 7), path);
-    int bi = -2;
-    /* ordem: nivel 0, o MENOR, depois os intermediarios (igual ao upstream) */
-    for (int oi = 0; oi < want; oi++) {
-        int lv = oi == 0 ? 0 : (oi == 1 ? want - 1 : oi - 1);
-        int mi = m + lv;
-        const PkTexMip *q = &t.mips[mi];
-        size_t qbytes;
-        if (mip_bytes(t.pixel_format, q->w, q->h, &qbytes) != 0 || (int64_t)qbytes != q->size) break;
-        const uint8_t *pixels;
-        uint8_t *bulkbuf = NULL;
-        if (q->inline_offset >= 0) {
-            pixels = pkgbuf + q->inline_offset;
-        } else {
-            if (bi == -2) bi = pk_ios_find(ios, ub);
-            bulkbuf = (uint8_t *)malloc((size_t)q->size + PK_OODLE_SAFE_SPACE);
-            if (bi < 0 || !bulkbuf || pk_ios_read(ios, (uint32_t)bi, (uint64_t)q->bulk_offset, bulkbuf, (size_t)q->size) != 0) {
-                pk_logf("[TEX] %s: falha lendo %s (mip %d)", path, ub, mi);
-                free(bulkbuf);
-                break;
+    int levels = 0;
+    if (read_decoded(&r, fmt, mp, &base, 0, 1) == 0 && (tex = create_direct_texture(fmt))) {
+        upload_direct_level(fmt, levels++, &base, r.decoded);
+        /* Preserve the native DXT mip path; a reduced base cannot use cooked lower levels. */
+        if (mips && (fmt == DXT1 || fmt == DXT5) && !base.shift && is_pot(base.w) && is_pot(base.h)) {
+            int w = base.w, h = base.h;
+            for (int i = m + 1; i < t.mip_count; i++) {
+                w /= 2;
+                h /= 2;
+                const PkTexMip *q = &t.mips[i];
+                if (w < 4 || h < 4 || q->w != w || q->h != h) break;
+                DecodedMip d = decoded_mip(fmt, w, h, max_dim);
+                if (read_decoded(&r, fmt, q, &d, 0, 1) != 0) break;
+                upload_direct_level(fmt, levels++, &d, r.decoded);
             }
-            pixels = bulkbuf;
+            if (levels > 1) {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            }
         }
-        if (is_dxt) {
-            int dxt1 = !strcmp(t.pixel_format, "PF_DXT1");
-            int qw = q->w, qh = q->h;
-            uint8_t *small = NULL;
-            if (levels == 0 && (qw > max_dim || qh > max_dim)) {
-                /* sem mip pequeno (ex. T_Frost 3840x2160, sprites 1200x1200): media de caixa (pk_dxt.h) */
-                int nw, nh;
-                size_t nbytes;
-                small = pk_dxt_reduce(pixels, qw, qh, dxt1, pk_dxt_reduce_factor(qw, qh, max_dim), &nw, &nh, &nbytes);
-                if (small) {
-                    pk_logf("[TEX] %s: %dx%d sem mip menor, reduzida para %dx%d (media)", path, qw, qh, nw, nh);
-                    qw = nw;
-                    qh = nh;
-                    qbytes = nbytes;
-                    pixels = small;
-                    out_w = qw;
-                    out_h = qh;
-                } else {
-                    pk_logf("[TEX] %s: sem memoria para reduzir, sobe em %dx%d", path, qw, qh);
-                }
-            }
-            if (lv == 0 && !chain_mode) {
-                dxt_upload(tex, dxt1, qw, qh, pixels, qbytes, out);
-            } else {   /* chain_mode: guarda e sobe depois (nivel 0 inclusive) */
-                hostmip[lv] = (uint8_t *)malloc(qbytes);
-                if (!hostmip[lv]) { free(small); free(bulkbuf); break; }
-                memcpy(hostmip[lv], pixels, qbytes);
-                hostsz[lv] = qbytes;
-            }
-            free(small);
-        } else if (!strcmp(t.pixel_format, "PF_B8G8R8A8")) {
-            /* BGRA -> RGBA (copia se o payload esta dentro do pacote: o buffer e nosso de qualquer jeito) */
-            uint8_t *px = (uint8_t *)pixels;
-            for (size_t i = 0; i < qbytes; i += 4) { uint8_t tmp = px[i]; px[i] = px[i + 2]; px[i + 2] = tmp; }
-            tex_image_2d_level(lv, GL_RGBA8, q->w, q->h, GL_RGBA, pixels);
-        } else { /* PF_G8: luminance-формат Vita -> GL_R8 + swizzle */
-            set_luminance_swizzle();
-            tex_image_2d_level(lv, GL_R8, q->w, q->h, GL_RED, pixels);
-        }
-        free(bulkbuf);
-        levels++;
     }
-    if (levels == 0) {
-        glDeleteTextures(1, &tex);
-        pk_zen_free(&z);
-        free(pkgbuf);
+    free(r.raw);
+    free(r.decoded);
+    free(pkg);
+    if (!levels) {
+        pk_logf("[TEX] %s: falha no mip %d (%s)", path, m, t.pixel_format);
         return -6;
     }
-    if (chain_mode) {
-        int dxt1 = !strcmp(t.pixel_format, "PF_DXT1");
-        int up = 0, lw = mp->w, lh = mp->h;
-        glBindTexture(GL_TEXTURE_2D, tex);
-        if (levels == want) {
-            for (int lv = 0; lv < want; lv++) {
-                if (!hostmip[lv] || !dxt_upload_level(tex, dxt1, lv, lw, lh, hostmip[lv], hostsz[lv])) break;
-                up++;
-                lw = lw > 1 ? lw / 2 : 1;
-                lh = lh > 1 ? lh / 2 : 1;
-            }
-        }
-        if (up == want) {
-            levels = want;
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        } else {
-            pk_logf("[TEX] %s: cadeia de mips DXT falhou (%d de %d niveis), sem mipmap", path, up, want);
-            if (hostmip[0]) dxt_upload(tex, dxt1, mp->w, mp->h, hostmip[0], hostsz[0], out);
-            levels = 1;
-        }
-        for (int i = 0; i < PK_TEX_MAX_MIPS; i++) free(hostmip[i]);
-    }
-
-    out->gl_id = tex;
-    out->levels = levels;
-    out->w = out_w;
-    out->h = out_h;
+    *out = (PkTexture){.gl_id = tex, .levels = levels, .w = base.w, .h = base.h};
     memcpy(out->pixel_format, t.pixel_format, sizeof(out->pixel_format));
-    pk_logf("[TEX] %s: %s %dx%d (mip %d/%d, %d niveis, %s)", path, t.pixel_format, mp->w, mp->h, m, t.mip_count, levels,
+    pk_logf("[TEX] %s: %s %dx%d (mip %d/%d, %d niveis, %s)", path, t.pixel_format, base.w, base.h, m, t.mip_count, levels,
             mp->inline_offset >= 0 ? "inline" : "ubulk");
-
-    pk_zen_free(&z);
-    free(pkgbuf);
     return 0;
 }
 
@@ -594,6 +802,7 @@ void pk_texture_free(PkTexture *t) {
 
 int pk_texture_load_array(PkIoStore *ios, const char *path, int max_dim, PkTexture *out, int max_slices)
 {
+    if (max_slices <= 0) return 0;
     if (small_on()) {
         int got = 0, rs = 0;
         for (; got < max_slices; got++) {
@@ -607,83 +816,38 @@ int pk_texture_load_array(PkIoStore *ios, const char *path, int max_dim, PkTextu
     }
     int idx = pk_ios_find(ios, path);
     if (idx < 0) { pk_logf("[TEX] nao achei %s", path); return -1; }
-    uint8_t *pkgbuf = NULL;
+    uint8_t *pkg = NULL;
     size_t pkgsize = 0;
-    if (pk_ios_read_all(ios, (uint32_t)idx, &pkgbuf, &pkgsize) != 0) return -2;
-    PkZenPackage z;
+    if (read_pkg_head(ios, idx, &pkg, &pkgsize) != 0) return -2;
     PkTexInfo t;
-    int rc = pk_zen_parse(&z, pkgbuf, pkgsize) == 0 ? -3 : -4;
-    if (rc == -3)   /* export 0 e o BCS_TextureArrayFrameMap (AssetUserData); a textura vem depois */
-        for (uint32_t e = 0; e < z.export_count; e++)
-            if (pk_zen_texture_info(&z, e, &t) == 0) { rc = 0; break; }
+    int partial = ios->chunks[idx].length > pkgsize;
+    int rc = texture_info(pkg, pkgsize, partial, 1, &t);
+    if (rc && partial && read_pkg_tail(ios, idx, &pkg, &pkgsize) == 0)
+        rc = texture_info(pkg, pkgsize, 0, 1, &t);
+    if (rc) { free(pkg); return -3; }
+    if (max_dim <= 0 || max_dim > TEX_MAX_ARRAY) max_dim = TEX_MAX_ARRAY;
+    int m = select_mip(&t, max_dim), slices = (int)(t.packed & 0x3FFFFFFFu);
+    TexFormat fmt = tex_format(t.pixel_format);
+    const PkTexMip *mp = &t.mips[m];
+    if (!slices || !slice_bytes(fmt, mp->w, mp->h)) { free(pkg); return -5; }
+
+    DecodedMip d = decoded_mip(fmt, mp->w, mp->h, max_dim);
+    TextureRead r = {.ios = ios, .path = path, .pkg = pkg, .pkgsize = pkgsize, .bulk = -2};
     int n = 0;
-    if (rc == 0) {
-        int dxt1 = !strcmp(t.pixel_format, "PF_DXT1"), dxt5 = !strcmp(t.pixel_format, "PF_DXT5");
-        const PkTexMip *mp = &t.mips[0];
-        int slices = (int)(t.packed & 0x3FFFFFFFu), bs = dxt1 ? 8 : 16;
-        if (!strcmp(t.pixel_format, "PF_B8G8R8A8") && slices > 0 && mp->inline_offset >= 0 &&
-            (int64_t)mp->w * mp->h * 4 * slices == mp->size) {
-            /* BGRA8 (ex. T2DA_Number): media de caixa k x k ate caber em max_dim, sobe como RGBA */
-            int nw = 0, nh = 0;
-            for (int sl = 0; sl < slices && sl < max_slices; sl++) {
-                uint8_t *rgba = pk_bgra_reduce(pkgbuf + mp->inline_offset + (size_t)mp->w * mp->h * 4 * (size_t)sl, mp->w, mp->h, max_dim, &nw, &nh);
-                if (!rgba) { pk_logf("[TEX] %s: sem memoria na fatia %d", path, sl); break; }
-                PkTexture *o = &out[sl];
-                memset(o, 0, sizeof(*o));
-                glGenTextures(1, &o->gl_id);
-                glBindTexture(GL_TEXTURE_2D, o->gl_id);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                tex_image_2d(GL_RGBA8, nw, nh, GL_RGBA, rgba);
-                free(rgba);
-                o->w = nw;
-                o->h = nh;
-                o->levels = 1;
-                memcpy(o->pixel_format, t.pixel_format, sizeof(o->pixel_format));
-                n++;
-            }
-            pk_logf("[TEX] %s: Texture2DArray BGRA8 %dx%d, %d fatias -> %dx%d", path, mp->w, mp->h, n, nw, nh);
-            pk_zen_free(&z);
-            free(pkgbuf);
-            return n;
-        }
-        int bw = (mp->w + 3) / 4, bh = (mp->h + 3) / 4;
-        size_t slice_bytes = (size_t)bw * bh * bs;
-        if (!(dxt1 || dxt5) || slices < 1 || mp->inline_offset < 0 || (int64_t)(slice_bytes * slices) != mp->size) {
-            pk_logf("[UNIMPLEMENTED] %s: Texture2DArray %s %dx%d x%d (mip %lld B, %s) nao suportada", path, t.pixel_format,
-                    mp->w, mp->h, slices, (long long)mp->size, mp->inline_offset >= 0 ? "inline" : "ubulk");
-            rc = -5;
-        } else {
-            int k = pk_dxt_reduce_factor(mp->w, mp->h, max_dim), nw = 0, nh = 0;
-            for (int sl = 0; sl < slices && sl < max_slices; sl++) {
-                size_t nbytes;
-                uint8_t *small = pk_dxt_reduce(pkgbuf + mp->inline_offset + slice_bytes * (size_t)sl, mp->w, mp->h, dxt1, k,
-                                               &nw, &nh, &nbytes);
-                if (!small) { pk_logf("[TEX] %s: sem memoria na fatia %d", path, sl); break; }
-                PkTexture *o = &out[sl];
-                memset(o, 0, sizeof(*o));
-                glGenTextures(1, &o->gl_id);
-                glBindTexture(GL_TEXTURE_2D, o->gl_id);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                dxt_upload(o->gl_id, dxt1, nw, nh, small, nbytes, o);
-                free(small);
-                o->w = nw;
-                o->h = nh;
-                o->levels = 1;
-                memcpy(o->pixel_format, t.pixel_format, sizeof(o->pixel_format));
-                n++;
-            }
-            pk_logf("[TEX] %s: Texture2DArray %s %dx%d, %d fatias -> %dx%d", path, t.pixel_format, mp->w, mp->h, n, nw, nh);
-        }
+    for (; n < slices && n < max_slices; n++) {
+        if (read_decoded(&r, fmt, mp, &d, n, slices) != 0) break;
+        GLuint tex = create_direct_texture(fmt);
+        if (!tex) break;
+        upload_direct_level(fmt, 0, &d, r.decoded);
+        out[n] = (PkTexture){.gl_id = tex, .levels = 1, .w = d.w, .h = d.h};
+        memcpy(out[n].pixel_format, t.pixel_format, sizeof(out[n].pixel_format));
     }
-    if (rc != -4) pk_zen_free(&z);
-    free(pkgbuf);
-    return rc == 0 ? n : rc;
+    free(r.raw);
+    free(r.decoded);
+    free(pkg);
+    pk_logf("[TEX] %s: Texture2DArray %s mip %d %dx%d -> %dx%d, %d/%d fatias (%s)",
+            path, t.pixel_format, m, mp->w, mp->h, d.w, d.h, n, slices, mp->inline_offset >= 0 ? "inline" : "ubulk");
+    return n ? n : -6;
 }
 
 /* um canal BC4 (8 B) em dst[passo 4], linhas de 'pitch' bytes */

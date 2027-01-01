@@ -31,6 +31,20 @@ public final class NativeEngine {
 
     public static native void shutdown();
 
+    public interface ConvertProgress {
+        void onProgress(String stage, int done, int total);
+    }
+
+    /** Background-thread call; null on success, otherwise a native diagnostic. */
+    public static native String generateSchemaFromExe(String exePath, String outSchemaPath,
+                                                      ConvertProgress progress);
+
+    /** Background-thread call; null on success, "CANCELLED" on cancellation. */
+    public static native String bakeLighting(String dataDir, ConvertProgress progress);
+
+    /** Thread-safe cancellation of the current lighting bake. */
+    public static native void cancelConversion();
+
     /** One writer (the initializing GL thread); UI only observes the two milestones. */
     static final class QuitGate {
         private final Thread owner = Thread.currentThread();

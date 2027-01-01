@@ -18,6 +18,7 @@ import android.util.Log;
 import android.view.Surface;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -82,17 +83,31 @@ public final class AndroidVideoPlayer {
 
     /** JNI: открыть ролик (путь движка "ux0:data/pukey/..." или абсолютный). Возвращает id текстуры GL_TEXTURE_2D или 0. */
     public static synchronized int open(String path, boolean loop) {
+        return openSource(path, loop, false, 0, 0, 0);
+    }
+
+    // JNI: -1 is reserved for an absent loose file, not a decoder/GL failure.
+    private static synchronized int openIfPresent(String path, boolean loop) {
+        return openSource(path, loop, false, 0, 0, -1);
+    }
+
+    public static synchronized int openRange(String path, long offset, long length, boolean loop) {
+        return openSource(path, loop, true, offset, length, 0);
+    }
+
+    private static int openSource(String path, boolean loop, boolean ranged,
+                                  long offset, long length, int missingResult) {
         closeLocked();
         sLastVideoUpdateNs = System.nanoTime();
         try {
             String real = resolvePath(path);
             if (real == null) {
-                Log.w(TAG, "video: arquivo nao encontrado: " + path);
-                return 0;
+                if (missingResult == 0) Log.w(TAG, "video: arquivo nao encontrado: " + path);
+                return missingResult;
             }
             Player p = new Player(loop);
             sPlayer = p;
-            p.init(real);
+            p.init(ranged ? new Source(real, offset, length) : new Source(real));
             Log.i(TAG, "video: aberto " + real + " " + p.width + "x" + p.height
                     + " dur=" + p.durationMs + "ms loop=" + loop + " audio=" + (p.audio != null));
             return p.tex2d;
@@ -100,6 +115,41 @@ public final class AndroidVideoPlayer {
             Log.w(TAG, "video: falha ao abrir " + path, t);
             closeLocked();
             return 0;
+        }
+    }
+
+    static final class Source {
+        private final String path;
+        private final boolean ranged;
+        private final long offset, length;
+
+        Source(String path) {
+            this.path = path;
+            ranged = false;
+            offset = length = 0;
+        }
+
+        Source(String path, long offset, long length) {
+            this.path = path;
+            ranged = true;
+            this.offset = offset;
+            this.length = length;
+        }
+
+        void setOn(MediaExtractor extractor) throws IOException {
+            if (!ranged) {
+                extractor.setDataSource(path);
+                return;
+            }
+            if (offset < 0 || length <= 0) throw new IOException("invalid PAK video range");
+            try (FileInputStream file = new FileInputStream(path)) {
+                long size = file.getChannel().size();
+                if (offset > size || length > size - offset) {
+                    throw new IOException("PAK video range exceeds file size");
+                }
+                // MediaExtractor retains its own reference; the caller can close this FD on return.
+                extractor.setDataSource(file.getFD(), offset, length);
+            }
         }
     }
 
@@ -386,9 +436,9 @@ public final class AndroidVideoPlayer {
             this.loop = isLoop;
         }
 
-        private void init(String realPath) throws IOException {
+        private void init(Source source) throws IOException {
             extractor = new MediaExtractor();
-            extractor.setDataSource(realPath);
+            source.setOn(extractor);
             int vtrack = -1;
             MediaFormat vformat = null;
             boolean hasAudio = false;
@@ -449,7 +499,7 @@ public final class AndroidVideoPlayer {
             codec.configure(vformat, surface, null, 0);
             codec.start();
             if (hasAudio) {
-                audio = new AudioLoop(realPath, loop, this);
+                audio = new AudioLoop(source, loop, this);
                 audio.start();
             }
         }
@@ -872,16 +922,16 @@ public final class AndroidVideoPlayer {
 
     /** Фоновый декодер AAC -> AudioTrack. Никогда не блокирует GL-поток. */
     private static final class AudioLoop extends Thread {
-        private final String path;
+        private final Source source;
         private final boolean loop;
         private final Player player;
         private volatile boolean quit;
         private volatile boolean paused;
         private final Object lock = new Object();
 
-        AudioLoop(String path, boolean loop, Player player) {
+        AudioLoop(Source source, boolean loop, Player player) {
             super("PkVideoAudio");
-            this.path = path;
+            this.source = source;
             this.loop = loop;
             this.player = player;
             setDaemon(true);
@@ -918,7 +968,7 @@ public final class AndroidVideoPlayer {
             AudioTrack track = null;
             try {
                 ex = new MediaExtractor();
-                ex.setDataSource(path);
+                source.setOn(ex);
                 int trackIdx = -1;
                 MediaFormat fmt = null;
                 for (int i = 0; i < ex.getTrackCount(); i++) {
@@ -1084,7 +1134,7 @@ public final class AndroidVideoPlayer {
                     }
                 }
             } catch (Throwable t) {
-                Log.w(TAG, "video: audio falhou (" + path + ")", t);
+                Log.w(TAG, "video: audio falhou (" + source.path + ")", t);
             } finally {
                 if (track != null) {
                     try {

@@ -13,6 +13,7 @@ For GPL-3.0 §6, the full corresponding source and build scripts for the Android
 | [ooz](app/src/main/cpp/third_party/ooz), based on Powzix’s `kraken.cpp` (commit `05038060`) | Compiled into the native library for Oodle decompression | GPL-3.0-or-later; Copyright (C) 2016, Powzix. `bitknit.cpp` and `lzna.cpp` are not included. |
 | [Bink Audio decoder](app/src/main/cpp/third_party/binkaudio), derived from FFmpeg’s `libavcodec/binkaudio.c` | Modified decoder compiled into the native library; not a linked copy of FFmpeg | LGPL-2.1-or-later upstream, used here under GPL-3.0; Copyright (c) 2007–2011 Peter Ross and (c) 2009 Daniel Verkamp. |
 | [stb_truetype 1.28](app/src/main/cpp/third_party/stb/stb_truetype.h) | Font rasterizer compiled into the native library | MIT or public domain; Copyright (c) 2017 Sean Barrett. |
+| [bcdec 0.985](app/src/main/cpp/third_party/bcdec/bcdec.h) (Sergii Kudlai, commit `80859ed3`) | Compiled into the native library for on-device BC5/BC6H/BC7 texture decoding | MIT or Unlicense; Copyright (c) 2022 Sergii Kudlai. |
 | Android NDK `GLESv3`, `AAudio` | Linked Android system libraries for OpenGL ES and audio output | Android platform/NDK terms; not bundled as third-party libraries. |
 | Android EGL and `MediaCodec` | Android framework APIs, including `EGL14` and `MediaCodec` in the Java video player; no native EGL or MediaCodec library bundled | Supplied by Android. |
 
@@ -23,7 +24,7 @@ These dependencies are **not included in the Android APK**. See the [upstream no
 | Where used | Components |
 | --- | --- |
 | Upstream PS Vita port | vitaGL, vitaShaRK, math-neon, SceShaccCgExt, taiHEN, and VitaSDK toolchain/runtime components. |
-| Upstream PC converter | `bcdec` 0.985 (Sergii Kudlai, MIT or Unlicense; its header is kept in source, not compiled into the Android APK), FFmpeg, Pillow, HarfBuzz, fontTools, and MSYS2. |
+| Upstream PC converter | FFmpeg, Pillow, HarfBuzz, fontTools, and MSYS2 (optional; not required by Android v1.5). |
 
 ## Original game
 

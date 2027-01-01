@@ -3549,6 +3549,7 @@ static int start_engine(int fb_w, int fb_h)
 
     /* Fam = video com chroma key num plano do mapa (MI_Fam_Movie); a escolha do clipe vira logica no marco 6 */
     video_ok = pk_video_init() == 0;
+    if (video_ok) pk_video_set_pak(game_pak(PK_PAK), PK_PAK);
     pk_video_set_sync(1);   /* telas de UI: tela cheia, tearing visivel; no mundo desliga (custo de GPU) */
     video_path = boot == 1 ? PK_NOTICE_FAM : boot == 2 ? PK_BOOT_MOVIE : title ? PK_TITLE_MOVIE : PK_FAM_STANDBY;
     video_loop = boot != 2;
@@ -5365,6 +5366,7 @@ static void release_session(void)
     pk_texture_pack_close();
     pk_texlz_close();
     pk_uimask_close();
+    pk_video_set_pak(NULL, NULL);
     if (g_pak_open == 1) pk_pak_close(&g_game_pak);
     g_pak_open = -1;
     if (have_schema) pk_schema_free(&schema);

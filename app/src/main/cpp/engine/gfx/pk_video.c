@@ -30,6 +30,14 @@
 
 #include "pk_log.h"
 
+#ifdef __ANDROID__
+#include "pk_pak.h"
+static const PkPak *g_pak;
+static const char *g_pak_path;
+static jmethodID g_m_open_if_present;
+static jmethodID g_m_open_range;
+#endif
+
 #define PK_VIDEO_CLASS "com/nativeruntimetest/AndroidVideoPlayer"
 
 /* update() status bits returned by AndroidVideoPlayer.update(). */
@@ -171,6 +179,13 @@ static int video_jni_ready(JNIEnv *env)
         g_cls = NULL;
         return -1;
     }
+#ifdef __ANDROID__
+    g_m_open_if_present = (*env)->GetStaticMethodID(env, g_cls, "openIfPresent", "(Ljava/lang/String;Z)I");
+    if (video_jni_check(env, "openIfPresent lookup") == 0 && g_m_open_if_present) {
+        g_m_open_range = (*env)->GetStaticMethodID(env, g_cls, "openRange", "(Ljava/lang/String;JJZ)I");
+        (void)video_jni_check(env, "openRange lookup");
+    }
+#endif
     return 0;
 }
 
@@ -283,6 +298,75 @@ int pk_video_init(void)
     return 0;
 }
 
+void pk_video_set_pak(const PkPak *pak, const char *pak_path)
+{
+#ifdef __ANDROID__
+    g_pak = pak_path && *pak_path ? pak : NULL;
+    g_pak_path = g_pak ? pak_path : NULL;
+#else
+    (void)pak;
+    (void)pak_path;
+#endif
+}
+
+#ifdef __ANDROID__
+/* The converter strips exactly this archive prefix; the rest stays unchanged. */
+static const char *video_pak_entry(const char *path)
+{
+    static const char conv[] = "conv/Movie/";
+    static const char prefix[] = "PUKEY_GODDESS_SHOT_TRICK/Content/Bacchus/Movie/";
+    const char *rel = path;
+    if (strncmp(rel, conv, sizeof(conv) - 1) != 0) {
+        rel = strstr(path, "/conv/Movie/");
+        if (!rel) return NULL;
+        rel++;
+    }
+    rel += sizeof(conv) - 1;
+    size_t n = strlen(rel);
+    if (n <= 4 || strcmp(rel + n - 4, ".mp4") != 0 || strchr(rel, '\\')) return NULL;
+    for (const char *p = rel; p;) {
+        const char *sep = strchr(p, '/');
+        size_t len = sep ? (size_t)(sep - p) : strlen(p);
+        if (len == 0 || (len == 1 && p[0] == '.') ||
+            (len == 2 && p[0] == '.' && p[1] == '.')) return NULL;
+        p = sep ? sep + 1 : NULL;
+    }
+    const int allow_flat = strchr(rel, '+') != NULL;
+    const char *flat = NULL;
+    int ambiguous = 0;
+    for (uint32_t i = 0; i < g_pak->count; i++) {
+        const char *entry = g_pak->entries[i].path;
+        if (strncmp(entry, prefix, sizeof(prefix) - 1) != 0) continue;
+        const char *a = entry + sizeof(prefix) - 1;
+        if (strcmp(a, rel) == 0) return entry;
+        if (!allow_flat) continue;
+        const char *b = rel;
+        while (*a && (*a == *b || (*a == '/' && *b == '+'))) { a++; b++; }
+        if (!*a && !*b) {
+            if (flat) ambiguous = 1;
+            flat = entry;
+        }
+    }
+    return ambiguous ? NULL : flat;
+}
+
+static jint video_open_pak(JNIEnv *env, const char *path, jboolean loop)
+{
+    const char *entry = video_pak_entry(path);
+    int64_t offset, size;
+    if (!entry || !pk_pak_find_raw_range(g_pak, entry, &offset, &size)) return 0;
+    jstring jpak = (*env)->NewStringUTF(env, g_pak_path);
+    if (!jpak) {
+        (void)video_jni_check(env, "NewStringUTF(pak)");
+        return 0;
+    }
+    jint tex = (*env)->CallStaticIntMethod(env, g_cls, g_m_open_range, jpak,
+                                         (jlong)offset, (jlong)size, loop);
+    (*env)->DeleteLocalRef(env, jpak);
+    return video_jni_check(env, "openRange") == 0 ? tex : 0;
+}
+#endif
+
 int pk_video_open(const char *path, int loop)
 {
     int attached = 0;
@@ -326,12 +410,19 @@ int pk_video_open(const char *path, int loop)
         video_stale_clear();
         return -1;
     }
-    tex = (*env)->CallStaticIntMethod(env, g_cls, g_m_open, jpath,
-                                      loop ? (jboolean)JNI_TRUE : (jboolean)JNI_FALSE);
+    jboolean jloop = loop ? JNI_TRUE : JNI_FALSE;
+    jmethodID method = g_m_open;
+#ifdef __ANDROID__
+    if (g_pak && g_m_open_if_present && g_m_open_range) method = g_m_open_if_present;
+#endif
+    tex = (*env)->CallStaticIntMethod(env, g_cls, method, jpath, jloop);
     (*env)->DeleteLocalRef(env, jpath);
     if (video_jni_check(env, "open") != 0) {
         tex = 0;
     }
+#ifdef __ANDROID__
+    if (method == g_m_open_if_present && tex == -1) tex = video_open_pak(env, path, jloop);
+#endif
     if (tex <= 0) {
         pk_logf("[VIDEO] falhou abrir %s", path);
         if (attached) {
@@ -524,7 +615,10 @@ int pk_video_shutdown(void)
     int attached = 0;
     int stopped = 1;
     g_sync = g_hold = 0;
-    if (!g_inited) return 1;
+    if (!g_inited) {
+        pk_video_set_pak(NULL, NULL);
+        return 1;
+    }
     g_stopping = 1;
     /* No detach: Java still owns the current frame. The JNI class cache
      * belongs to the VM, not the clip or EGL generation. */
@@ -544,6 +638,7 @@ int pk_video_shutdown(void)
         if (attached) (*g_vm)->DetachCurrentThread(g_vm);
     }
     if (!stopped || g_delete_failed) return 0;
+    pk_video_set_pak(NULL, NULL);
     g_stopping = g_inited = 0;
     return 1;
 }

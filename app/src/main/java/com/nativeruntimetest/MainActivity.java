@@ -40,6 +40,19 @@ import javax.microedition.khronos.opengles.GL10;
 
 public final class MainActivity extends Activity {
     private static final int REQ_PICK_TREE = 1001;
+    private static final SafDataImporter.SteamConverter STEAM_CONVERTER =
+            new SafDataImporter.SteamConverter() {
+                @Override
+                public String generateSchema(File exe, File schema) {
+                    return NativeEngine.generateSchemaFromExe(
+                            exe.getAbsolutePath(), schema.getAbsolutePath(), null);
+                }
+
+                @Override
+                public String bake(File data, SafDataImporter.ConversionProgress progress) {
+                    return NativeEngine.bakeLighting(data.getAbsolutePath(), progress::onProgress);
+                }
+            };
 
     private TouchRouterLayout router;
     private TouchGLSurfaceView glView;
@@ -57,6 +70,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
     private volatile boolean destroyed;
+    private volatile boolean activityResumed;
     private volatile boolean enginePaused;
     private volatile int eglGeneration;
     private volatile boolean eglContextLost;
@@ -78,6 +92,7 @@ public final class MainActivity extends Activity {
     private long lastVsyncFrameTimeNanos; // только UI-поток (Choreographer callback)
     private volatile long telemetryWindowStartNanos = System.nanoTime();
     private boolean importing;
+    private SafDataImporter.BakeControl importBake;
     private boolean overlayVisible = true;
     private boolean smartOverlay = true;
     private static final long UI_CONTEXT_POLL_MS = 150L;
@@ -269,7 +284,13 @@ public final class MainActivity extends Activity {
             }
         });
         overlayView.setOnMaskChangedListener(mask -> applyButtons());
-        pickButton.setOnClickListener(v -> launchFolderPicker());
+        pickButton.setOnClickListener(v -> {
+            if (importing) {
+                skipImportLighting();
+            } else {
+                launchFolderPicker();
+            }
+        });
         applyLabels();
 
         if (filesDir != null && SafDataImporter.hasImportedData(filesDir)) {
@@ -277,7 +298,8 @@ public final class MainActivity extends Activity {
             standbyDataDir = new File(dataDir);
             AndroidVideoPlayer.setDataRootDir(dataDir);
             if (NativeFiles.setDataRootDir(dataDir)) {
-                if (StandbyRepair.isComplete(standbyDataDir)) {
+                boolean hasLegacyMovieDir = new File(standbyDataDir, "conv/Movie").isDirectory();
+                if (!hasLegacyMovieDir || StandbyRepair.isComplete(standbyDataDir)) {
                     enterEngineMode();
                 } else {
                     promptStandbyRepair();
@@ -293,6 +315,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         if (engineActive) {
             eglGuard.onResume();
             enginePaused = eglGuard.isEnginePaused() || eglContextLost || eglGuard.isContextLost();
@@ -311,6 +334,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
         enginePaused = true;
         stopUiContextPoll();
         unregisterFrameCallback();
@@ -346,6 +370,9 @@ public final class MainActivity extends Activity {
         unregisterFrameCallback();
         presentScheduler.reset();
         importCancelled.set(true);
+        if (importBake != null) {
+            importBake.requestSkip();
+        }
         importSeq++;
         ioExecutor.shutdownNow();
         NativeInput.reset();
@@ -679,6 +706,16 @@ public final class MainActivity extends Activity {
         }
         enterImmersiveMode();
         startUiContextPoll();
+        if (activityResumed) {
+            eglGuard.onResume();
+            enginePaused = eglGuard.isEnginePaused() || eglContextLost || eglGuard.isContextLost();
+            applyRefreshPolicy();
+            presentScheduler.resume(System.nanoTime());
+            registerFrameCallback();
+            if (glView != null) {
+                glView.requestRender();
+            }
+        }
     }
 
     /**
@@ -1079,13 +1116,29 @@ public final class MainActivity extends Activity {
         final int seq = ++importSeq;
         importing = true;
         importCancelled.set(false);
+        final SafDataImporter.BakeControl bake = new SafDataImporter.BakeControl(
+                NativeEngine::cancelConversion);
+        importBake = bake;
         pickButton.setEnabled(false);
         setStatus(getString(R.string.status_import_started));
         ioExecutor.execute(() -> {
             SafDataImporter.ImportResult result = SafDataImporter.importFromTree(
-                    appContext, uri, filesDir, importCancelled,
-                    (copied, total, relPath) -> runOnUiThread(
-                            () -> onImportProgress(seq, copied, total)));
+                    appContext, uri, filesDir, importCancelled, new SafDataImporter.ProgressListener() {
+                        @Override
+                        public void onProgress(int copied, int total, String relPath) {
+                            runOnUiThread(() -> onImportProgress(seq, copied, total));
+                        }
+
+                        @Override
+                        public void onBakeProgress(int percent) {
+                            runOnUiThread(() -> onImportBakeProgress(seq, percent));
+                        }
+
+                        @Override
+                        public void onBakeFinished() {
+                            runOnUiThread(() -> onImportBakeFinished(seq));
+                        }
+                    }, STEAM_CONVERTER, bake);
             runOnUiThread(() -> onImportFinished(seq, uri, filesDir, result));
         });
     }
@@ -1097,12 +1150,39 @@ public final class MainActivity extends Activity {
         setStatus(getString(R.string.status_import_progress, copied, total));
     }
 
+    private void onImportBakeProgress(int seq, int percent) {
+        if (destroyed || seq != importSeq || !importing || importBake.isSkipped()) {
+            return;
+        }
+        pickButton.setText(R.string.skip_import_light);
+        pickButton.setEnabled(true);
+        setStatus(getString(R.string.status_import_bake, percent));
+    }
+
+    private void onImportBakeFinished(int seq) {
+        if (destroyed || seq != importSeq || !importing) {
+            return;
+        }
+        pickButton.setEnabled(false);
+        pickButton.setText(R.string.choose_folder);
+        setStatus(getString(R.string.status_import_verifying));
+    }
+
+    private void skipImportLighting() {
+        if (importBake != null && importBake.requestSkip()) {
+            pickButton.setEnabled(false);
+            setStatus(getString(R.string.status_import_skip_light));
+        }
+    }
+
     private void onImportFinished(int seq, Uri uri, File filesDir,
                                   SafDataImporter.ImportResult result) {
         if (destroyed || seq != importSeq) {
             return;
         }
         importing = false;
+        importBake = null;
+        pickButton.setText(R.string.choose_folder);
         pickButton.setEnabled(true);
         if (result == null || !result.ok) {
             String message = (result != null && result.message != null && !result.message.isEmpty())
@@ -1206,13 +1286,11 @@ public final class MainActivity extends Activity {
             setStatus(statusText);
         }
         new AlertDialog.Builder(this)
-                .setTitle("╨Э╨╡ ╤Е╨▓╨░╤В╨░╨╡╤В ╤А╨╛╨╗╨╕╨║╨╛╨▓ STANDBY")
-                .setMessage("╨Ю╤В╤Б╤Г╤В╤Б╤В╨▓╤Г╨╡╤В " + missing + " ╨╕╨╖ " + StandbyRepair.COUNT
-                        + " ╨▓╨╗╨╛╨╢╨╡╨╜╨╜╤Л╤Е ╤А╨╛╨╗╨╕╨║╨╛╨▓. ╨Т╤Л╨▒╨╡╤А╨╕╤В╨╡ ╨┐╤А╨╡╨╢╨╜╤О╤О ╨┐╨░╨┐╨║╤Г Documents/PukeyData "
-                        + "(╨┤╨╛╤Б╤В╤Г╨┐ ╤В╨╛╨╗╤М╨║╨╛ ╨╜╨░ ╤З╤В╨╡╨╜╨╕╨╡) ╨┤╨╗╤П ╨╗╨╛╨║╨░╨╗╤М╨╜╨╛╨│╨╛ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П ╨╕╨╗╨╕ ╨┐╤А╨╛╨┤╨╛╨╗╨╢╨╕╤В╨╡ ╨▒╨╡╨╖ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П."
+                .setTitle(R.string.standby_missing_title)
+                .setMessage(getString(R.string.standby_missing_message, missing, StandbyRepair.COUNT)
                         + (statusText != null && !statusText.isEmpty() ? "\n\n" + statusText : ""))
-                .setPositiveButton("╨Т╤Л╨▒╤А╨░╤В╤М ╨┐╨░╨┐╨║╤Г", (dialog, which) -> launchStandbyPicker())
-                .setNegativeButton("╨Я╤А╨╛╨┤╨╛╨╗╨╢╨╕╤В╤М ╨▒╨╡╨╖ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П",
+                .setPositiveButton(R.string.standby_pick_folder, (dialog, which) -> launchStandbyPicker())
+                .setNegativeButton(R.string.standby_continue_without,
                         (dialog, which) -> continueAfterStandby())
                 .setOnCancelListener(dialog -> continueAfterStandby())
                 .show();
@@ -1227,7 +1305,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, REQ_PICK_STANDBY);
         } catch (ActivityNotFoundException e) {
-            showStandbyChoice("╨Э╨╡╤В ╨┐╤А╨╕╨╗╨╛╨╢╨╡╨╜╨╕╤П ╨┤╨╗╤П ╨▓╤Л╨▒╨╛╤А╨░ ╨┐╨░╨┐╨║╨╕.");
+            showStandbyChoice(getString(R.string.standby_picker_missing));
         }
     }
 
@@ -1237,7 +1315,7 @@ public final class MainActivity extends Activity {
         }
         Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
         if (uri == null) {
-            showStandbyChoice("╨Я╨░╨┐╨║╨░ ╨╜╨╡ ╨▓╤Л╨▒╤А╨░╨╜╨░.");
+            showStandbyChoice(getString(R.string.standby_folder_not_selected));
             return;
         }
         startStandbyRepair(uri);
@@ -1251,7 +1329,7 @@ public final class MainActivity extends Activity {
         standbyRepairRunning = true;
         standbyRepairCancelled.set(false);
         final int seq = ++standbySeq;
-        setStatus("╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡ STANDBY ╨╕╨╖ ╨▓╤Л╨▒╤А╨░╨╜╨╜╨╛╨╣ ╨┐╨░╨┐╨║╨╕...");
+        setStatus(getString(R.string.standby_repairing));
         final Context appContext = getApplicationContext();
         try {
             ioExecutor.execute(() -> {
@@ -1262,14 +1340,14 @@ public final class MainActivity extends Activity {
                 } catch (Throwable t) {
                     int missing = StandbyRepair.countMissing(dataDir);
                     result = new StandbyRepair.Result(StandbyRepair.Status.ERROR,
-                            missing, 0, missing, "╨Ю╤И╨╕╨▒╨║╨░ ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П STANDBY");
+                            missing, 0, missing, getString(R.string.standby_repair_error));
                 }
                 final StandbyRepair.Result finalResult = result;
                 runOnUiThread(() -> onStandbyRepairFinished(seq, finalResult));
             });
         } catch (RuntimeException e) {
             standbyRepairRunning = false;
-            showStandbyChoice("╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╖╨░╨┐╤Г╤Б╤В╨╕╤В╤М ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡.");
+            showStandbyChoice(getString(R.string.standby_repair_start_failed));
         }
     }
 
@@ -1282,14 +1360,13 @@ public final class MainActivity extends Activity {
             return;
         }
         if (result.allPresent()) {
-            setStatus("STANDBY ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╤Л (" + result.copied + ").");
+            setStatus(getString(R.string.standby_repaired, result.copied));
             continueAfterStandby();
             return;
         }
         String detail = result.message == null || result.message.isEmpty()
                 ? "" : result.message;
-        showStandbyChoice("╨Э╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М ╨▓╤Б╨╡ ╤А╨╛╨╗╨╕╨║╨╕ (╨╛╤Б╤В╨░╨╗╨╛╤Б╤М "
-                + result.missingAfter + "). " + detail);
+        showStandbyChoice(getString(R.string.standby_repair_incomplete, result.missingAfter, detail));
     }
 
     private void continueAfterStandby() {

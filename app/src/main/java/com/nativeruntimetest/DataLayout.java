@@ -12,6 +12,10 @@ import java.util.Map;
 public final class DataLayout {
     public static final String PAK_DIRECTORY = "Paks";
     public static final String CONV_DIRECTORY = "conv";
+    public static final String STEAM_SUBDIR = "PUKEY_GODDESS_SHOT_TRICK";
+    public static final String STEAM_PAKS_REL = "Content/Paks";
+    public static final String STEAM_EXE_NAME = "PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe";
+    public static final String STEAM_EXE_REL = "Binaries/Win64/" + STEAM_EXE_NAME;
 
     private static final String[] REQUIRED_PATHS = {
             "Paks/PUKEY_GODDESS_SHOT_TRICK-Windows.pak",

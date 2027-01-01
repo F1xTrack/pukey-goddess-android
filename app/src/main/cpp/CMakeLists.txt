@@ -58,6 +58,7 @@ set(NATIVERUNTIME_SOURCES
         engine/core/pk_interact.c
         engine/core/pk_iostore.c
         engine/core/pk_light.c
+        engine/core/pk_light_bake.c
         engine/core/pk_linebreak.c
         engine/core/pk_liquid.c
         engine/core/pk_lookdata.c
@@ -80,6 +81,7 @@ set(NATIVERUNTIME_SOURCES
         engine/core/pk_save.c
         engine/core/pk_scene.c
         engine/core/pk_scenefx.c
+        engine/core/pk_schema_gen.c
         engine/core/pk_searchui.c
         engine/core/pk_settings.c
         engine/core/pk_shot.c

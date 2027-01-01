@@ -17,9 +17,10 @@ typedef struct {
     uint32_t    block_size;
     uint32_t    block_count;
     uint32_t    first_block;/* indice em PkPak.block_sizes (comprimidos) */
+    uint8_t     encrypted;
 } PkPakEntry;
 
-typedef struct {
+typedef struct PkPak {
     PkFile     *f;
     uint32_t    version;
     uint32_t    count;
@@ -35,6 +36,9 @@ void pk_pak_close(PkPak *pak);
 int  pk_pak_find(const PkPak *pak, const char *path);
 /* Offset absoluto dos dados de uma entrada sem compressao (para streaming direto, ex.: MP4). <0 se comprimida. */
 int64_t pk_pak_raw_offset(const PkPak *pak, uint32_t idx);
+/* 1: nonempty, plain stored payload inside the file; 0: outputs unchanged. */
+int pk_pak_find_raw_range(const PkPak *pak, const char *entry_name,
+                          int64_t *out_offset, int64_t *out_size);
 int  pk_pak_read(PkPak *pak, uint32_t idx, uint64_t off, void *dst, size_t len);
 int  pk_pak_read_all(PkPak *pak, uint32_t idx, uint8_t **out, size_t *out_size);
 

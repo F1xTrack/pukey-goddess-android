@@ -6,11 +6,7 @@
  * Stage 2: pk_video.c drives AndroidVideoPlayer (MediaCodec -> SurfaceTexture ->
  * GL_TEXTURE_2D); the frame tex is a plain GL_TEXTURE_2D with v = 0 at the top. */
 
-/* Player de video (sceAvPlayer) para os MP4 convertidos (conv/Movie/..., H.264 960x540 + AAC).
- * Um video por vez. O frame decodificado (YUV420 NV12) e ligado a uma textura GL sem copia;
- * o audio vai para uma porta BGM propria.
- * Clipes mudos (tudo fora de Movie/Logo) vao pelo decodificador proprio (pk_avc.h); o AvPlayer fica para a abertura, os
- * arquivos grandes e como reserva. */
+typedef struct PkPak PkPak;
 
 typedef struct {
     unsigned int tex;     /* textura GL do frame atual (0 = ainda sem frame) */
@@ -21,6 +17,9 @@ typedef struct {
 } PkVideoFrame;
 
 int  pk_video_init(void);                         /* carrega o modulo; 1x no boot */
+/* Android, on the video thread: borrow the opened PAK index and its matching path
+ * until shutdown or unbind (NULL, NULL). Set before the first pk_video_open. */
+void pk_video_set_pak(const PkPak *pak, const char *pak_path);
 int  pk_video_open(const char *path, int loop);   /* caminho completo (ux0:...) */
 /* Busca frame novo. Retorna 1 tocando, 0 terminou/fechado. */
 int  pk_video_update(PkVideoFrame *out);

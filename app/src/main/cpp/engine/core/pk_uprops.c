@@ -49,31 +49,60 @@ static uint32_t fnv(const char *s, int kind)
     return h;
 }
 
-static uint32_t count_desc(const uint8_t *b, size_t *o, size_t end, int *ok)
+enum {
+    UP_DESC_DEPTH_MAX = 64,
+    UP_MAX_SCHEMA_BYTES = 64u * 1024u * 1024u,
+    UP_SO_MAX_POOL = 32u * 1024u * 1024u
+};
+
+static uint32_t count_desc(const uint8_t *b, size_t *o, size_t end, int depth, int *ok)
 {
-    if (*o + 12 > end) { *ok = 0; return 0; }
+    if (!*ok) return 0;
+    if (depth >= UP_DESC_DEPTH_MAX || *o > end || end - *o < 12) { *ok = 0; return 0; }
     uint8_t nk = b[*o + 6];
     *o += 12;
-    uint32_t n = 1;
-    for (int k = 0; k < nk && *ok; k++) n += count_desc(b, o, end, ok);
-    return n;
+    uint64_t n = 1;
+    for (int k = 0; k < nk && *ok; k++) {
+        n += count_desc(b, o, end, depth + 1, ok);
+        if (n > UINT32_MAX) { *ok = 0; return 0; }
+    }
+    return (uint32_t)n;
 }
 
-static void read_desc(PkSchema *s, const uint8_t *b, size_t *o, PkSProp *dst, PkSProp **pool)
+static int read_desc(PkSchema *s, const uint8_t *b, size_t *o, size_t end,
+                     PkSProp *dst, PkSProp **pool, PkSProp *pool_end, int depth)
 {
-    dst->name = s->str[rd32(b + *o)];
-    dst->type = b[*o + 4];
+    if (depth >= UP_DESC_DEPTH_MAX || *o > end || end - *o < 12) return -1;
+    uint32_t ni = rd32(b + *o);
+    uint8_t type = b[*o + 4];
+    uint8_t nk = b[*o + 6];
+    uint8_t und = b[*o + 7];
+    int32_t st = (int32_t)rd32(b + *o + 8);
+    if (ni >= s->nstr || type > PKP_ANSI_STR || und > PKP_ANSI_STR) return -1;
+    if (st < -1 || st >= (int32_t)s->ntypes) return -1;
+    if (type == PKP_MAP) {
+        if (nk != 2) return -1;
+    } else if (type == PKP_ARRAY || type == PKP_SET || type == PKP_OPTIONAL) {
+        if (nk != 1) return -1;
+    } else if (nk != 0) {
+        return -1;
+    }
+    dst->name = s->str[ni];
+    dst->type = type;
     dst->dim = b[*o + 5];
-    dst->nkids = b[*o + 6];
-    dst->underlying = b[*o + 7];
-    dst->stype = (int32_t)rd32(b + *o + 8);
+    dst->nkids = nk;
+    dst->underlying = und;
+    dst->stype = st;
     *o += 12;
     dst->kids = NULL;
-    if (dst->nkids) {
+    if (nk) {
+        if (*pool > pool_end || (size_t)nk > (size_t)(pool_end - *pool)) return -1;
         dst->kids = *pool;
-        *pool += dst->nkids;
-        for (int k = 0; k < dst->nkids; k++) read_desc(s, b, o, &dst->kids[k], pool);
+        *pool += nk;
+        for (int k = 0; k < nk; k++)
+            if (read_desc(s, b, o, end, &dst->kids[k], pool, pool_end, depth + 1) != 0) return -1;
     }
+    return 0;
 }
 
 static int cmp_u64(const void *a, const void *b2)   /* o hash e o 1o campo das entradas ordenadas */
@@ -82,10 +111,37 @@ static int cmp_u64(const void *a, const void *b2)   /* o hash e o 1o campo das e
     return x < y ? -1 : x > y;
 }
 
+static size_t so_suffix_len(uint32_t num)
+{
+    size_t n = 1;   /* '_' */
+    uint32_t v = num - 1;
+    do { n++; v /= 10; } while (v);
+    return n;
+}
+
+static void so_write_suffix(char *dst, uint32_t num)
+{
+    char tmp[10];
+    size_t n = 0;
+    uint32_t v = num - 1;
+    do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    *dst++ = '_';
+    while (n) *dst++ = tmp[--n];
+}
+
 static int load_script_objects(PkSchema *s, PkIoStore *g)
 {
     uint8_t *buf = NULL;
     size_t n = 0;
+    if (!g || (g->chunk_count && !g->chunks)) return -1;
+    size_t *noff = NULL;
+    uint16_t *nlen = NULL;
+    typedef struct { uint64_t h; uint32_t name, num; } E;
+    E *e = NULL;
+    uint64_t *so_hash = NULL;
+    char **so_name = NULL;
+    char *so_pool = NULL;
+    int rc = -4;
     for (uint32_t i = 0; i < g->chunk_count; i++) {
         if (g->chunks[i].type != 5) continue;
         if (pk_ios_read_all(g, i, &buf, &n) != 0) return -1;
@@ -93,118 +149,230 @@ static int load_script_objects(PkSchema *s, PkIoStore *g)
     }
     if (!buf) return -2;
     /* name batch + u32 n + FScriptObjectEntry[n] (FMappedName 8, GlobalIndex 8, Outer 8, CDOClass 8) */
+    if (n < 16) goto out;
     uint32_t nn = rd32(buf), nbytes = rd32(buf + 4);
-    size_t o = 16 + (size_t)nn * 8;
-    const uint8_t *lens = buf + o;
-    o += (size_t)nn * 2;
-    uint32_t *noff = malloc(sizeof(uint32_t) * nn);
-    uint16_t *nlen = malloc(sizeof(uint16_t) * nn);
-    if (!noff || !nlen) { free(buf); free(noff); free(nlen); return -3; }
-    size_t so = o;
-    for (uint32_t i = 0; i < nn; i++) {
-        uint16_t hv = (uint16_t)(lens[2 * i] << 8 | lens[2 * i + 1]);   /* bit 15 = UTF-16 */
-        int32_t ln = (hv & 0x8000) ? -(int32_t)(hv & 0x7FFF) : (int32_t)hv;
-        noff[i] = (uint32_t)so;
-        nlen[i] = (uint16_t)(ln < 0 ? 0 : ln);   /* nomes de script sao ASCII */
-        so += ln < 0 ? (size_t)(-ln) * 2 : (size_t)ln;
-    }
     (void)nbytes;
-    uint32_t cnt = rd32(buf + so);
-    const uint8_t *ent = buf + so + 4;
-    if (so + 4 + (size_t)cnt * 32 > n) { free(buf); free(noff); free(nlen); return -4; }
-    /* ordena por hash (insercao em indice + qsort sobre pares) */
-    typedef struct { uint64_t h; uint32_t name, num; } E;
-    E *e = malloc(sizeof(E) * cnt);
+    if ((uint64_t)nn > (n - 16) / 8) goto out;
+    size_t lens_off = 16 + (size_t)nn * 8;
+    if ((uint64_t)nn * 2 > n - lens_off) goto out;
+    size_t names_off = lens_off + (size_t)nn * 2;
+    if (nn) {
+        noff = calloc(nn, sizeof(*noff));
+        nlen = calloc(nn, sizeof(*nlen));
+        if (!noff || !nlen) { rc = -3; goto out; }
+    }
+    size_t cur = names_off;
+    for (uint32_t i = 0; i < nn; i++) {
+        size_t at = lens_off + (size_t)i * 2;
+        uint16_t hv = (uint16_t)(buf[at] << 8 | buf[at + 1]);   /* bit 15 = UTF-16 */
+        int32_t ln = (hv & 0x8000) ? -(int32_t)(hv & 0x7FFF) : (int32_t)hv;
+        noff[i] = cur;
+        nlen[i] = (uint16_t)(ln < 0 ? 0 : ln);   /* nomes de script sao ASCII */
+        size_t add = ln < 0 ? (size_t)(-ln) * 2 : (size_t)ln;
+        if (cur > n || add > n - cur) goto out;
+        cur += add;
+    }
+    if (cur > n || n - cur < 4) goto out;
+    uint32_t cnt = rd32(buf + cur);
+    const uint8_t *ent = buf + cur + 4;
+    if ((uint64_t)cnt * 32 > (uint64_t)(n - cur - 4)) goto out;
+    if (cnt == 0) { rc = 0; goto out; }
+    if (nn == 0) goto out;
+    e = calloc(cnt, sizeof(*e));
+    if (!e) { rc = -3; goto out; }
     size_t pool = 0;
+    size_t pool_cap = n < UP_SO_MAX_POOL / 64 ? n * 64 + 4096 : UP_SO_MAX_POOL;
+    if (pool_cap > UP_SO_MAX_POOL) pool_cap = UP_SO_MAX_POOL;
     for (uint32_t i = 0; i < cnt; i++) {
-        uint32_t ni = rd32(ent + 32 * i) & 0x3FFFFFFFu;
-        e[i].h = rd64(ent + 32 * i + 8);
+        const uint8_t *row = ent + (size_t)i * 32;
+        uint32_t ni = rd32(row) & 0x3FFFFFFFu;
+        e[i].h = rd64(row + 8);
         e[i].name = ni < nn ? ni : 0;
-        e[i].num = rd32(ent + 32 * i + 4);
-        pool += nlen[e[i].name] + 12;
+        e[i].num = rd32(row + 4);
+        size_t add = nlen[e[i].name] + (e[i].num ? so_suffix_len(e[i].num) : 0) + 1;
+        if (add > pool_cap - pool) goto out;
+        pool += add;
     }
     qsort(e, cnt, sizeof(E), cmp_u64);
-    s->so_hash = malloc(sizeof(uint64_t) * cnt);
-    s->so_name = malloc(sizeof(char *) * cnt);
-    s->so_pool = malloc(pool + 1);
+    so_hash = calloc(cnt, sizeof(*so_hash));
+    so_name = calloc(cnt, sizeof(*so_name));
+    so_pool = malloc(pool);
+    if (!so_hash || !so_name || !so_pool) { rc = -3; goto out; }
     size_t pp = 0;
     for (uint32_t i = 0; i < cnt; i++) {
-        s->so_hash[i] = e[i].h;
-        s->so_name[i] = s->so_pool + pp;
-        memcpy(s->so_pool + pp, buf + noff[e[i].name], nlen[e[i].name]);
-        pp += nlen[e[i].name];
-        if (e[i].num) pp += (size_t)sprintf(s->so_pool + pp, "_%u", e[i].num - 1);
-        s->so_pool[pp++] = 0;
+        size_t ln = nlen[e[i].name];
+        size_t extra = e[i].num ? so_suffix_len(e[i].num) : 0;
+        if (pp > pool || ln + extra + 1 > pool - pp) { rc = -4; goto out; }
+        so_hash[i] = e[i].h;
+        so_name[i] = so_pool + pp;
+        if (ln) memcpy(so_pool + pp, buf + noff[e[i].name], ln);
+        pp += ln;
+        if (e[i].num) { so_write_suffix(so_pool + pp, e[i].num); pp += extra; }
+        so_pool[pp++] = 0;
     }
+    if (pp != pool) { rc = -4; goto out; }
+    s->so_hash = so_hash;
+    s->so_name = so_name;
+    s->so_pool = so_pool;
     s->so_count = cnt;
-    free(e); free(noff); free(nlen); free(buf);
-    return 0;
+    so_hash = NULL;
+    so_name = NULL;
+    so_pool = NULL;
+    rc = 0;
+out:
+    free(noff);
+    free(nlen);
+    free(e);
+    free(so_hash);
+    free(so_name);
+    free(so_pool);
+    free(buf);
+    return rc;
+}
+
+static int flatten_types(PkSchema *s)
+{
+    if (!s->ntypes) return 0;
+    uint8_t *state = calloc(s->ntypes, 1);
+    uint32_t *chain = calloc(s->ntypes, sizeof(*chain));
+    int rc = -1;
+    if (!state || !chain) goto done;
+    /* Finish each ancestor once, including forward references. A visiting
+     * ancestor is a cycle, not an excessively deep legitimate chain. */
+    for (uint32_t t = 0; t < s->ntypes; ++t) {
+        int32_t at = (int32_t)t;
+        uint32_t count = 0;
+        while (at >= 0 && !state[at]) {
+            state[at] = 1;
+            chain[count++] = (uint32_t)at;
+            at = s->types[at].super;
+        }
+        if (at >= 0 && state[at] == 1) goto done;
+        uint64_t total = at >= 0 ? s->types[at].nflat : 0;
+        while (count) {
+            uint32_t next = chain[--count];
+            PkSType *type = &s->types[next];
+            for (uint32_t k = 0; k < type->nprops; ++k)
+                total += type->props[k].dim ? type->props[k].dim : 1;
+            if (total > UINT32_MAX) goto done;
+            type->nflat = (uint32_t)total;
+            state[next] = 2;
+        }
+    }
+    rc = 0;
+done:
+    free(chain);
+    free(state);
+    return rc;
 }
 
 int pk_schema_load(PkSchema *s, const char *path, PkIoStore *global_ios)
 {
+    if (!s) return -1;
     memset(s, 0, sizeof(*s));
+    if (!path) return -1;
+    int rc = -1;
     PkFile *f = pk_file_open(path);
     if (!f) { UP_LOG("[SCHEMA] nao abriu %s (gere com tools/exe_reflect.py + schema_pack.py)", path); return -1; }
-    size_t n = (size_t)pk_file_size(f);
+    int64_t fsz = pk_file_size(f);
+    uint8_t header[16];
+    if (fsz < 20 || (uint64_t)fsz > SIZE_MAX || (uint64_t)fsz > UP_MAX_SCHEMA_BYTES ||
+        pk_file_read_at(f, 0, header, sizeof(header))) {
+        pk_file_close(f);
+        return -2;
+    }
+    size_t n = (size_t)fsz;
+    if (memcmp(header, "PKSC", 4) || rd32(header + 4) != 1) { pk_file_close(f); return -3; }
+    uint32_t sbytes = rd32(header + 12);
+    uint32_t nstr = rd32(header + 8);
+    if (sbytes > n - 20 || nstr > sbytes) { pk_file_close(f); return -4; }
     s->file = malloc(n);
-    int r = s->file ? pk_file_read_at(f, 0, s->file, n) : -1;
+    if (!s->file) { pk_file_close(f); return -2; }
+    memcpy(s->file, header, sizeof(header));
+    int r = pk_file_read_at(f, sizeof(header), s->file + sizeof(header), n - sizeof(header));
     pk_file_close(f);
-    if (r != 0) return -2;
+    if (r != 0) { rc = -2; goto fail; }
     const uint8_t *b = s->file;
-    if (n < 16 || memcmp(b, "PKSC", 4) != 0 || rd32(b + 4) != 1) return -3;
-    s->nstr = rd32(b + 8);
-    uint32_t sbytes = rd32(b + 12);
-    s->str = malloc(sizeof(char *) * s->nstr);
+    s->nstr = nstr;
+    size_t str_end = 16 + (size_t)sbytes;
+    if (s->nstr) {
+        s->str = calloc(s->nstr, sizeof(*s->str));
+        if (!s->str) { rc = -4; goto fail; }
+    }
     size_t o = 16;
     for (uint32_t i = 0; i < s->nstr; i++) {
-        s->str[i] = (char *)s->file + o;
-        o += strlen(s->str[i]) + 1;
+        if (o >= str_end) { rc = -4; goto fail; }
+        const uint8_t *z = (const uint8_t *)memchr(b + o, 0, str_end - o);
+        if (!z) { rc = -4; goto fail; }
+        s->str[i] = (char *)b + o;
+        o = (size_t)(z - b) + 1;
     }
-    if (o != 16 + (size_t)sbytes) return -4;
-    s->ntypes = rd32(b + o);
-    o += 4;
+    if (o != str_end) { rc = -4; goto fail; }
+    if (n - str_end < 4) { rc = -5; goto fail; }
+    s->ntypes = rd32(b + str_end);
+    o = str_end + 4;
+    if (s->ntypes > (uint32_t)INT32_MAX || (uint64_t)s->ntypes > (uint64_t)(n - o) / 12) { rc = -5; goto fail; }
     /* 1a passada: conta descritores */
     size_t o2 = o;
     uint32_t ndesc = 0;
     int ok = 1;
     for (uint32_t t = 0; t < s->ntypes && ok; t++) {
-        if (o2 + 12 > n) { ok = 0; break; }
+        if (o2 > n || n - o2 < 12) { ok = 0; break; }
         uint16_t np = (uint16_t)(b[o2 + 10] | b[o2 + 11] << 8);
         o2 += 12;
-        for (int k = 0; k < np && ok; k++) ndesc += count_desc(b, &o2, n, &ok);
+        for (uint32_t k = 0; k < np && ok; k++) {
+            uint32_t c = count_desc(b, &o2, n, 0, &ok);
+            if (!ok) break;
+            if (ndesc > UINT32_MAX - c) { ok = 0; break; }
+            ndesc += c;
+        }
     }
-    if (!ok) return -5;
-    s->types = calloc(s->ntypes, sizeof(PkSType));
+    if (!ok || o2 != n) { rc = -5; goto fail; }
+    if (s->ntypes) {
+        s->types = calloc(s->ntypes, sizeof(PkSType));
+        if (!s->types) { rc = -6; goto fail; }
+    }
     s->types_cap = s->ntypes;
     s->pool = calloc(ndesc ? ndesc : 1, sizeof(PkSProp));
+    if (!s->pool) { rc = -6; goto fail; }
     PkSProp *pool = s->pool;
+    PkSProp *pool_end = s->pool + ndesc;
     for (uint32_t t = 0; t < s->ntypes; t++) {
+        if (o > n || n - o < 12) { rc = -6; goto fail; }
+        uint32_t ni = rd32(b + o);
+        int32_t sup = (int32_t)rd32(b + o + 4);
+        uint8_t kind = b[o + 8];
+        uint16_t np = (uint16_t)(b[o + 10] | b[o + 11] << 8);
+        if (ni >= s->nstr || sup < -1 || sup >= (int32_t)s->ntypes || kind > 1) { rc = -6; goto fail; }
+        if (pool > pool_end || (size_t)np > (size_t)(pool_end - pool)) { rc = -6; goto fail; }
         PkSType *ty = &s->types[t];
-        ty->name = s->str[rd32(b + o)];
-        ty->super = (int32_t)rd32(b + o + 4);
-        ty->kind = b[o + 8];
-        ty->nprops = (uint16_t)(b[o + 10] | b[o + 11] << 8);
+        ty->name = s->str[ni];
+        ty->super = sup;
+        ty->kind = kind;
+        ty->nprops = np;
         o += 12;
         /* props do tipo ficam contiguas no pool; filhos vao depois de todas as props do tipo */
         ty->props = pool;
-        pool += ty->nprops;
-        for (int k = 0; k < ty->nprops; k++) read_desc(s, b, &o, &ty->props[k], &pool);
+        pool += np;
+        for (uint32_t k = 0; k < np; k++)
+            if (read_desc(s, b, &o, n, &ty->props[k], &pool, pool_end, 0) != 0) { rc = -6; goto fail; }
         if (ty->kind == 1)
             for (size_t k = 0; k < sizeof(k_binary) / sizeof(k_binary[0]); k++)
                 if (!strcmp(ty->name, k_binary[k].name)) { ty->binary = k_binary[k].kind; ty->bsize = k_binary[k].size; }
     }
-    /* nflat (super primeiro calculado por recursao simples) */
-    for (uint32_t t = 0; t < s->ntypes; t++) {
-        uint32_t total = 0;
-        for (int32_t c = (int32_t)t; c >= 0 && (uint32_t)c < s->ntypes; c = s->types[c].super)
-            for (int k = 0; k < s->types[c].nprops; k++) total += s->types[c].props[k].dim ? s->types[c].props[k].dim : 1;
-        s->types[t].nflat = total;
+    if (o != n || pool != pool_end) { rc = -6; goto fail; }
+    if (flatten_types(s)) { rc = -7; goto fail; }
+    uint64_t need = (uint64_t)s->ntypes * 2;
+    if (need > UINT32_MAX) { rc = -7; goto fail; }
+    uint32_t cap = 1;
+    while ((uint64_t)cap < need) {
+        if (cap > UINT32_MAX / 2) { rc = -7; goto fail; }
+        cap <<= 1;
     }
-    s->hash_cap = 1;
-    while (s->hash_cap < s->ntypes * 2) s->hash_cap <<= 1;
-    s->hash = malloc(sizeof(int32_t) * s->hash_cap);
-    memset(s->hash, 0xFF, sizeof(int32_t) * s->hash_cap);
+    s->hash_cap = cap;
+    s->hash = calloc(cap, sizeof(*s->hash));
+    if (!s->hash) { rc = -7; goto fail; }
+    memset(s->hash, 0xFF, sizeof(int32_t) * cap);
     for (uint32_t t = 0; t < s->ntypes; t++) {
         uint32_t h = fnv(s->types[t].name, s->types[t].kind) & (s->hash_cap - 1);
         while (s->hash[h] >= 0) h = (h + 1) & (s->hash_cap - 1);
@@ -213,6 +381,9 @@ int pk_schema_load(PkSchema *s, const char *path, PkIoStore *global_ios)
     if (global_ios && load_script_objects(s, global_ios) != 0) UP_LOG("[SCHEMA] ScriptObjects do global.utoc falhou");
     UP_LOG("[SCHEMA] %u tipos, %u descritores, %u script objects", s->ntypes, ndesc, s->so_count);
     return 0;
+fail:
+    pk_schema_free(s);
+    return rc;
 }
 
 static int hash_insert(PkSchema *s, uint32_t t)
