@@ -22,12 +22,20 @@ An unofficial, native Android port based on the PS Vita port. It runs directly o
 - **Progress and settings:** Persistent game saves, settings, and in-game trophies.
 - **Exit and restart:** Use **Quit Game** to exit cleanly. Open the app again whenever you want to resume playing.
 
+## Screenshots
+
+| Title Screen | 3D Bar & Touch Controls |
+| :---: | :---: |
+| ![Title Screen](docs/img/screen-title.jpg) | ![3D Bar & Touch Controls](docs/img/screen-walk.jpg) |
+| **Table & Glass Selection** | **Settings (30/60/120 FPS & Camera)** |
+| ![Table & Glass Selection](docs/img/screen-table.jpg) | ![Settings — 120 FPS & Camera](docs/img/screen-settings.jpg) |
+
 ## Controls (Touch & Gamepad)
 
 | Action | How to use it |
 | --- | --- |
 | Move and look at the same time | Hold the virtual left stick with one thumb and swipe on the right half of the screen with the other to turn the camera. Both inputs work at once. |
-| Adjust the camera | Open the in-game settings to change **Camera Sensitivity** or toggle **Invert Camera**. The default touch-camera response is **5×** the previous Android baseline. |
+| Adjust the camera | Open the in-game settings to adjust **Camera Sensitivity** or toggle **Invert Camera**. |
 | Use contextual actions | The on-screen buttons are localized and change with the current scene. Collapse the controls into a compact icon to clear the view; tap the icon to bring them back. |
 | Interact directly | Tap glasses or supported on-screen interface elements directly. |
 | Play with a controller | Connect a physical gamepad recognized by Android to use controller inputs instead of the touch controls. |
@@ -37,7 +45,7 @@ An unofficial, native Android port based on the PS Vita port. It runs directly o
 - **Android 8.0 or newer** (API 26+).
 - **ARM64** Android (`arm64-v8a`) and **OpenGL ES 3.0 or newer**.
 - About **2.5 GB of free space** on the Android device during copying and import, when both copies may be present.
-- Your own legally obtained **Steam copy of the PC game, version 1.0.2**, and a Windows PC to run the upstream converter.
+- Your own legally obtained **Steam copy of the PC game, version 1.0.2**, and a Windows PC to prepare the `conv/` folder once with the upstream converter.
 
 ## Installation (Step by Step)
 
@@ -45,7 +53,7 @@ An unofficial, native Android port based on the PS Vita port. It runs directly o
 
    **SHA-256:** `532ebcb05157fcc9706ff1836d576c8077a752e9d97b2876f87aecec4411ce76`
 
-2. **Prepare the game data on your PC.** Follow the [upstream Windows converter instructions](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f#installation): extract the converter ZIP and run `Convert.bat` against your Steam installation. You need neither a PS Vita nor the `.vpk`. The converter produces this folder:
+2. **Prepare the game data on your PC.** The Android app includes a built-in SAF data importer, but it does **not** convert raw Steam files on the phone: the game engine requires pre-converted `conv/` files (`schema.bin`, transcoded video, texture/lighting caches). Download the Windows converter ZIP from [upstream Releases](https://github.com/Jenova776/pukey-goddess-vita/releases) and follow the [upstream installation instructions](https://github.com/Jenova776/pukey-goddess-vita/tree/363415f6fb0090e865e8eb30593229742457296f#installation) to run `Convert.bat` against your Steam installation. You need neither a PS Vita nor the `.vpk`. The converter produces this folder:
 
    ```text
    copy_to_vita/
@@ -56,7 +64,7 @@ An unofficial, native Android port based on the PS Vita port. It runs directly o
    ```
 
 3. **Copy `pukey/` to your Android device.** For example, put it inside `Download/`. Keep `Paks/` and `conv/` side by side inside `pukey/`.
-4. **Install, launch, and import.** In Android’s system folder picker (Storage Access Framework), select **`pukey/` itself**, not `Paks/` or `conv/`. Confirm access and wait for the import to finish. Once the import succeeds, you can delete the copy you transferred to shared storage.
+4. **Install, launch, and import.** In Android’s system folder picker (Storage Access Framework), select **`pukey/` itself**, not `Paks/` or `conv/`. Confirm access and wait for the built-in importer to copy and verify the files. After a verified import, the app offers to delete the selected source folder from shared storage (if your Android storage provider supports folder deletion), or you can remove it manually.
 
 ## FAQ & Troubleshooting
 
@@ -106,4 +114,4 @@ Without signing credentials, the release APK is unsigned. Keep keystores and pas
 
 The port code is licensed under the [GNU General Public License v3.0](LICENSE). Thanks to [Jenova776](https://github.com/Jenova776) and the Vita port contributors for the work this port builds on.
 
-The original **PUKEY GODDESS SHOT TRICK** game and the launcher icon sourced from the upstream Vita port belong to **Alliance Arts Inc.** and are not covered by the GPL. See [Third-party notices](THIRD_PARTY.md) for attribution and corresponding source, and the [project documentation index](.docs/README.md) for architecture and development guides.
+The original **PUKEY GODDESS SHOT TRICK** game, the launcher icon sourced from the upstream Vita port, and the gameplay screenshots in `docs/img/` belong to **Alliance Arts Inc.** and are not covered by the GPL. See [Third-party notices](THIRD_PARTY.md) for attribution and corresponding source, and the [project documentation index](.docs/README.md) for architecture and development guides.

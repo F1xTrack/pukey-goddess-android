@@ -27,6 +27,6 @@ These dependencies are **not included in the Android APK**. See the [upstream no
 
 ## Original game
 
-**PUKEY GODDESS SHOT TRICK** and its original content are not covered by the port’s GPL-3.0 license. The launcher icon comes from upstream `Jenova776/pukey-goddess-vita`, [`docs/img/icon.png` at `363415f6fb0090e865e8eb30593229742457296f`](https://github.com/Jenova776/pukey-goddess-vita/blob/363415f6fb0090e865e8eb30593229742457296f/docs/img/icon.png), belongs to Alliance Arts Inc., and is **not licensed under GPL-3.0**.
+**PUKEY GODDESS SHOT TRICK** and its original content are not covered by the port’s GPL-3.0 license. The launcher icon comes from upstream `Jenova776/pukey-goddess-vita`, [`docs/img/icon.png` at `363415f6fb0090e865e8eb30593229742457296f`](https://github.com/Jenova776/pukey-goddess-vita/blob/363415f6fb0090e865e8eb30593229742457296f/docs/img/icon.png), and the gameplay screenshots in `docs/img/` show the original game running on Android; both belong to Alliance Arts Inc. and are **not licensed under GPL-3.0**.
 
-Apart from that launcher icon, original game assets, audio, text and data are not included in the repository or APK. Players supply the data from their own legal copy.
+Apart from that launcher icon and those documentation screenshots, original game assets, audio, text and data are not included in the repository or APK. Players supply the data from their own legal copy.
